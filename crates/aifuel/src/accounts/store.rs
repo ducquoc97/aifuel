@@ -99,6 +99,9 @@ impl Store {
     }
 
     pub fn from_environment() -> Result<Self, String> {
+        if cfg!(test) {
+            return Err("unit tests must use Store::new with a scratch directory".to_owned());
+        }
         Ok(Self::new(
             crate::user_home_dir()?,
             crate::aifuel_config_dir()?,

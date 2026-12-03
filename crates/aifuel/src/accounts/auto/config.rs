@@ -108,3 +108,29 @@ impl Store {
         self.save(&index)
     }
 }
+
+impl Store {
+    /// Debug builds are what developers and tests run, and they must never
+    /// rotate a real login: they only do so when the home and config dir
+    /// both sit under `AIFUEL_ISOLATED_ROOT`. Release builds always may.
+    pub fn ensure_rotation_allowed(&self) -> Result<(), String> {
+        // Unit tests only ever hold scratch stores (`Store::from_environment` is
+        // refused under cfg(test)).
+        if !cfg!(debug_assertions) || cfg!(test) {
+            return Ok(());
+        }
+        let root = std::env::var_os("AIFUEL_ISOLATED_ROOT")
+            .map(std::path::PathBuf::from)
+            .filter(|root| root.is_absolute());
+        match root {
+            Some(root) if self.home.starts_with(&root) && self.config_dir.starts_with(&root) => {
+                Ok(())
+            }
+            _ => Err(
+                "auto-rotation is off in debug builds unless the home and config dir \
+                      are inside AIFUEL_ISOLATED_ROOT"
+                    .to_owned(),
+            ),
+        }
+    }
+}

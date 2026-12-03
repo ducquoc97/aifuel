@@ -4,6 +4,7 @@
 
 pub mod api;
 mod auto;
+mod fake_quota;
 pub mod cli;
 mod copilot;
 mod fsutil;
@@ -19,6 +20,7 @@ mod switch;
 #[cfg(test)]
 mod tests;
 
+pub use auto::spawn_background;
 pub use spec::Provider;
 pub use store::{Account, Store};
 pub use switch::switch;

@@ -1,13 +1,14 @@
 //! `aifuel account auto`: move the default login to the best account when
 //! the active one is nearly out of quota.
 
+mod background;
 mod config;
 mod event;
 mod policy;
 mod tick;
 
+pub use background::spawn as spawn_background;
 pub use config::{AutoRotate, DEFAULT_INTERVAL_SECONDS, INTERVAL_RANGE, MAX_THRESHOLD};
-pub use event::Event;
 pub use tick::{Outcome, check};
 
 #[cfg(test)]
@@ -65,6 +66,7 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         index += 1;
     }
     let store = Store::from_environment()?;
+    store.ensure_rotation_allowed()?;
     let runtime = runtime()?;
     loop {
         for candidate in PROVIDERS

@@ -69,6 +69,7 @@ pub fn step(
             if store.active(provider)?.map(|account| account.id).as_deref() != decided_on {
                 return Ok(Outcome::Raced);
             }
+            store.ensure_rotation_allowed()?;
             let report = switch_locked(store, provider, &id)?;
             let from = report
                 .previous

@@ -100,9 +100,11 @@ async fn collect(
         let monitoring = Arc::clone(&monitoring);
         tasks.spawn(async move {
             let key = (account.provider, account.id.clone());
-            let usage = match cached_usage(&key, max_age) {
-                Some(usage) => usage,
-                None => {
+            let fake = super::fake_quota::lookup(account.provider, &account.id);
+            let usage = match (&fake, cached_usage(&key, max_age)) {
+                (Some((usage, _)), _) => usage.clone(),
+                (None, Some(usage)) => usage,
+                (None, None) => {
                     let usage =
                         collect_usage(&monitoring, account.provider, &layout.credentials).await;
                     store_usage(key, &usage);
@@ -110,8 +112,13 @@ async fn collect(
                 }
             };
             let mut view = view(&account, is_active, usage);
-            view.backing_off = account.provider == Provider::Claude
-                && monitoring.claude_backing_off_at(&layout.credentials);
+            view.backing_off = match fake {
+                Some((_, backoff)) => backoff,
+                None => {
+                    account.provider == Provider::Claude
+                        && monitoring.claude_backing_off_at(&layout.credentials)
+                }
+            };
             view
         });
     }
