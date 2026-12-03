@@ -10,11 +10,9 @@ import {
 import { Link, NavLink, Outlet, useLocation } from "react-router-dom";
 import {
   Fuel,
-  Gauge,
   Webhook,
   Network,
   Route as RouteIcon,
-  Key,
   ScrollText,
   KeyRound,
   Users,
@@ -46,8 +44,6 @@ interface NavItem {
 }
 
 export const NAV: NavItem[] = [
-  { to: "/", nav: "usage", label: "Usage", icon: Gauge, group: "top",
-    title: "Usage", desc: "Quota left per provider" },
   { to: "/gateway", nav: "connect", label: "Connect", icon: Webhook, group: "gateway",
     title: "Connect", desc: "Client setup and endpoints",
     help: "Requests run as read-only Agent Runs against your local integrations. Serves chat/completions, completions, embeddings, responses, decisions, audio and models." },
@@ -57,17 +53,14 @@ export const NAV: NavItem[] = [
   { to: "/gateway/routes", nav: "routes", label: "Routes", icon: RouteIcon, group: "gateway",
     title: "Routes", desc: "Aliases and failover chains",
     help: "Stored in gateway.json and applied to new requests immediately. Dynamic: ordered failover chain. Alias: one name rewritten to one selector. If both exist for a name, the alias wins." },
-  { to: "/gateway/keys", nav: "keys", label: "API Keys", icon: Key, group: "gateway",
-    title: "API Keys", desc: "Client keys and model access",
-    help: "Clients send Authorization: Bearer aifuel-gw-... An empty model allowlist permits every model." },
   { to: "/gateway/logs", nav: "logs", label: "Logs", icon: ScrollText, group: "gateway",
     title: "Request Log", desc: "Recent gateway requests" },
-  { to: "/accounts", nav: "accounts", label: "Accounts", icon: Users, group: "manage",
-    title: "Accounts", desc: "Claude Code, Codex and Copilot logins",
-    help: "Switching rewrites the default login. Claude Code picks it up on its next request; Codex and Copilot need a restart (codex resume --last, copilot --continue). To run another account side by side: aifuel account run ID -- claude." },
-  { to: "/credentials", nav: "credentials", label: "Credentials", icon: KeyRound, group: "manage",
-    title: "Credentials", desc: "API keys and sessions",
-    help: "Same store as aifuel auth set-key and set-session. Saved locally and never displayed." },
+  { to: "/accounts", nav: "accounts", label: "Accounts", icon: Users, group: "top",
+    title: "Accounts", desc: "Logins and quota per provider",
+    help: "Switching rewrites the default login. Claude Code picks it up on its next request; Codex and Copilot need a restart (codex resume --last, copilot --continue). To run another account side by side: aifuel account run ID -- claude. Refresh re-reads one account's quota and never spends any." },
+  { to: "/keys", nav: "keys", label: "Keys", icon: KeyRound, group: "manage",
+    title: "Keys", desc: "Provider credentials and gateway keys",
+    help: "Provider credentials: keys and sessions aifuel uses upstream, saved locally and never displayed. Gateway keys: what clients send as Authorization: Bearer aifuel-gw-... An empty model allowlist permits every model." },
 ];
 
 const GROUPS: { key: NavItem["group"]; label?: string }[] = [
@@ -93,6 +86,11 @@ export function AppShell() {
   );
   const [drawer, setDrawer] = useState(false);
   const [actions, setActions] = useState<ReactNode>(null);
+
+  const navBtn = cn(
+    "my-0.5 flex w-full items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-[13px] font-medium tracking-[-0.008em] text-ink-80 whitespace-nowrap transition-colors hover:bg-err-tint hover:text-err",
+    collapsed && "justify-center px-2",
+  );
 
   const pageMeta =
     NAV.find((n) => n.to === location.pathname) ||
@@ -152,7 +150,7 @@ export function AppShell() {
         )}
       >
         <div className={cn("flex items-center justify-between px-3.5 pt-3.5 pb-2.5", collapsed && "justify-center")}>
-          <Link to="/" className="flex items-center gap-2.5 text-ink min-w-0" aria-label="aifuel usage dashboard">
+          <Link to="/accounts" className="flex items-center gap-2.5 text-ink min-w-0" aria-label="aifuel dashboard" title={`aifuel v${VERSION}`}>
             <span className="flex size-7 flex-none items-center justify-center rounded-lg bg-accent">
               <Fuel className="size-4 text-on-accent" />
             </span>
@@ -215,35 +213,20 @@ export function AppShell() {
               </div>
             );
           })}
-        </nav>
 
-        <div className="flex items-center justify-between border-t border-line px-3 py-2.5">
-          {!collapsed && (
-            <span className="text-[11px] text-ink-ter whitespace-nowrap tabular-nums">
-              aifuel v{VERSION}
-            </span>
-          )}
-          <div className={cn("flex items-center gap-1", collapsed && "mx-auto flex-col")}>
+          <div className="mt-3.5 border-t border-line pt-2">
             {authenticated && configured && (
-              <button
-                className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-ink-48 hover:bg-err-tint hover:text-err"
-                title="Sign out of the dashboard"
-                onClick={signOut}
-              >
-                <LogOut className="size-3.5" />
-                {!collapsed && "Sign out"}
+              <button className={navBtn} title="Sign out of the dashboard" onClick={signOut}>
+                <LogOut className="size-[19px] shrink-0 opacity-80" />
+                {!collapsed && <span>Sign out</span>}
               </button>
             )}
-            <button
-              className="inline-flex items-center gap-1.5 rounded-lg px-2 py-1 text-xs font-medium text-ink-48 hover:bg-err-tint hover:text-err"
-              title="Stop the aifuel server"
-              onClick={quit}
-            >
-              <Power className="size-3.5" />
-              {!collapsed && "Quit"}
+            <button className={navBtn} title="Stop the aifuel server" onClick={quit}>
+              <Power className="size-[19px] shrink-0 opacity-80" />
+              {!collapsed && <span>Quit</span>}
             </button>
           </div>
-        </div>
+        </nav>
       </aside>
 
       <div

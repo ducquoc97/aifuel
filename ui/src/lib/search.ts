@@ -57,10 +57,10 @@ export function loadSearchItems(): Promise<SearchItem[]> {
       }
       if (keys.status === "fulfilled")
         for (const k of keys.value.keys ?? [])
-          out.push({ id: `key:${k.id}`, kind: "Keys", label: k.name || k.prefix, hint: k.revoked ? `${k.prefix} · revoked` : k.prefix, to: "/gateway/keys", target: `key:${k.id}` });
+          out.push({ id: `key:${k.id}`, kind: "Keys", label: k.name || k.prefix, hint: k.revoked ? `${k.prefix} · revoked` : k.prefix, to: "/keys?tab=gateway", target: `key:${k.id}` });
       if (auth.status === "fulfilled")
         for (const c of auth.value.integrations ?? [])
-          out.push({ id: `cred:${c.id}`, kind: "Credentials", icon: c.id, label: c.name, hint: c.id, to: "/credentials", target: `credential:${c.id}` });
+          out.push({ id: `cred:${c.id}`, kind: "Credentials", icon: c.id, label: c.name, hint: c.id, to: "/keys?tab=provider", target: `credential:${c.id}` });
       if (models.status === "fulfilled")
         for (const m of models.value)
           out.push({ id: `model:${m.id}`, kind: "Models", icon: m.id, label: m.id, to: "/gateway/routes" });
