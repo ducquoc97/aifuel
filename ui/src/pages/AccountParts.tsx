@@ -245,15 +245,17 @@ export function ConfirmDialog({
   title,
   children,
   confirmLabel,
-  busy,
+  cancelLabel = "Cancel",
+  busy = false,
   onConfirm,
   onCancel,
 }: {
   title: string;
   children: ReactNode;
-  confirmLabel: string;
-  busy: boolean;
-  onConfirm: () => void;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  busy?: boolean;
+  onConfirm?: () => void;
   onCancel: () => void;
 }) {
   return (
@@ -272,11 +274,13 @@ export function ConfirmDialog({
         <div className="mt-2 text-[13px] text-ink-48">{children}</div>
         <div className="mt-5 flex justify-end gap-2">
           <Button onClick={onCancel} autoFocus>
-            Cancel
+            {cancelLabel}
           </Button>
-          <Button variant="primary" disabled={busy} onClick={onConfirm}>
-            {confirmLabel}
-          </Button>
+          {confirmLabel && (
+            <Button variant="primary" disabled={busy} onClick={onConfirm}>
+              {confirmLabel}
+            </Button>
+          )}
         </div>
       </div>
     </div>

@@ -18,6 +18,7 @@ import {
   coveredLimits,
   type UsageProvider,
 } from "./AccountParts";
+import { AddAccountDialog } from "./AddAccountDialog";
 
 // Accounts page: every Claude Code / Codex CLI / GitHub Copilot login with its quota,
 // mirroring `aifuel account list|switch|remove|add`, plus read-only quota
@@ -265,19 +266,13 @@ export default function Accounts() {
           );
         })}
       {adding && (
-        <ConfirmDialog
-          title={`Add a ${PROVIDER_TITLE[adding]} account`}
-          confirmLabel="Save current login"
+        <AddAccountDialog
+          provider={adding}
           busy={busy}
-          onConfirm={() => snapshot(adding)}
-          onCancel={() => setAdding(null)}
-        >
-          <p>Sign in to the new account in a terminal, then save it here:</p>
-          <code className="mt-2 block select-all rounded-lg bg-ink/[0.06] px-3 py-2 font-mono text-xs text-ink">
-            aifuel account add {adding} --login
-          </code>
-          <p className="mt-3">Already signed in with it in the CLI? Save the current login instead.</p>
-        </ConfirmDialog>
+          onClose={() => setAdding(null)}
+          onAdded={load}
+          onSaveCurrent={() => snapshot(adding)}
+        />
       )}
       {pendingReset && (
         <ConfirmDialog
