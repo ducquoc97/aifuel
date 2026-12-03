@@ -1,24 +1,63 @@
-//! `aifuel account run`: run a harness against one account's profile.
+//! `aifuel account run`: run a harness on one account without touching the
+//! default login, and keep the same conversation going when that account
+//! runs out of quota.
+//!
+//! The harness gets its own scratch login directory (CLAUDE_CONFIG_DIR /
+//! CODEX_HOME) seeded from the account's profile. Claude re-reads its
+//! credentials on every request, so a quota swap is a file write. Codex does
+//! not, so the wrapper stops it and relaunches it on the next account with
+//! the harness's own resume command. Conversation stores are symlinked to the
+//! default login's, so they stay visible whichever account runs them.
 
-use super::cli::next_value;
+use super::cli::{next_value, runtime};
+use super::fsutil::create_private_dir;
 use super::ops::link_shared;
-use super::spec::Provider;
+use super::quota::{candidates, collect_usage, collect_views, monitoring, pick_best, tightest};
+use super::spec::{Provider, Spec};
 use super::store::{Account, Store};
-use std::process::Command;
+use aifuel_providers::ProviderMonitoring;
+use std::path::{Path, PathBuf};
+use std::process::Stdio;
+use std::time::{Duration, SystemTime};
+use tokio::process::{Child, Command};
+use tokio::signal::unix::{SignalKind, signal};
+
+/// Percent remaining at or below which a quota window counts as exhausted.
+const EXHAUSTED_REMAINING: f64 = 0.5;
+/// Give up relaunching after this many consecutive quota exhaustions.
+const MAX_RELAUNCHES: u32 = 5;
+const TERMINATE_GRACE: Duration = Duration::from_secs(5);
 
 struct Request {
     id: Option<String>,
-    auto: bool,
     provider: Option<Provider>,
+    threshold: Option<f64>,
+    interval: Duration,
     command: Vec<String>,
+}
+
+enum Watch {
+    Exited(u8),
+    LimitReached,
 }
 
 pub fn command(args: &[String]) -> Result<u8, String> {
     let request = parse(args)?;
     let store = Store::from_environment()?;
-    let provider = request.provider.or_else(|| provider_of(&request.command));
-    let account = resolve(&store, &request, provider)?;
-    launch(&store, &account, &request.command)
+    let runtime = runtime()?;
+    let provider = request
+        .provider
+        .or_else(|| provider_of(&request.command))
+        .ok_or("cannot tell the harness from the command; pass --provider claude|codex")?;
+    let current = runtime.block_on(choose(&store, provider, request.id.as_deref()))?;
+    let threshold = match request.threshold {
+        Some(threshold) => threshold,
+        None => store.load()?.settings.auto_threshold_percent,
+    };
+    let mut session = Session::start(&store, current, threshold, request.interval)?;
+    let result = runtime.block_on(session.supervise(&request.command));
+    session.finish();
+    result
 }
 
 fn parse(args: &[String]) -> Result<Request, String> {
@@ -32,24 +71,42 @@ fn parse(args: &[String]) -> Result<Request, String> {
     }
     let mut request = Request {
         id: None,
-        auto: false,
         provider: None,
+        threshold: None,
+        interval: Duration::from_secs(60),
         command,
     };
-    let options = &args[..split];
+    let (mut auto, options) = (false, &args[..split]);
     let mut index = 0;
     while index < options.len() {
         match options[index].as_str() {
-            "--auto" => request.auto = true,
+            "--auto" => auto = true,
             "--provider" => {
-                request.provider = Some(Provider::parse(&next_value(options, &mut index, "--provider")?)?);
+                request.provider = Some(Provider::parse(&next_value(
+                    options,
+                    &mut index,
+                    "--provider",
+                )?)?);
+            }
+            "--threshold" => {
+                request.threshold = Some(
+                    next_value(options, &mut index, "--threshold")?
+                        .parse::<f64>()
+                        .ok()
+                        .filter(|value| (1.0..=100.0).contains(value))
+                        .ok_or("--threshold must be a percentage between 1 and 100")?,
+                );
+            }
+            "--interval" => {
+                request.interval =
+                    super::auto::parse_interval(&next_value(options, &mut index, "--interval")?)?;
             }
             id if !id.starts_with('-') && request.id.is_none() => request.id = Some(id.to_owned()),
             other => return Err(format!("unknown argument {other:?} for account run")),
         }
         index += 1;
     }
-    if request.id.is_none() == !request.auto {
+    if request.id.is_some() == auto {
         return Err("account run takes exactly one of an account id or --auto".to_owned());
     }
     Ok(request)
@@ -57,29 +114,33 @@ fn parse(args: &[String]) -> Result<Request, String> {
 
 /// The harness named by the command, when it is one we manage.
 fn provider_of(command: &[String]) -> Option<Provider> {
-    let program = std::path::Path::new(&command[0]).file_name()?.to_str()?;
+    let program = Path::new(&command[0]).file_name()?.to_str()?;
     Provider::parse(program).ok()
 }
 
-fn resolve(store: &Store, request: &Request, provider: Option<Provider>) -> Result<Account, String> {
-    let accounts = store.load()?.accounts;
-    let Some(id) = &request.id else {
-        return Err("--auto is not available yet".to_owned());
+/// The account to start on: the named one, or the best non-default one.
+pub(super) async fn choose(
+    store: &Store,
+    provider: Provider,
+    id: Option<&str>,
+) -> Result<Account, String> {
+    let default = store.active(provider)?;
+    let account = match id {
+        Some(id) => store.find(provider, id)?,
+        None => {
+            let views = collect_views(store, Some(provider), false).await?;
+            let best = pick_best(&candidates(&views, provider, false))
+                .map(|best| best.id.clone())
+                .ok_or_else(|| {
+                    format!(
+                        "no non-default {} account with usable quota",
+                        provider.as_str()
+                    )
+                })?;
+            store.find(provider, &best)?
+        }
     };
-    let mut matches = accounts
-        .into_iter()
-        .filter(|account| &account.id == id && provider.is_none_or(|p| p == account.provider));
-    match (matches.next(), matches.next()) {
-        (Some(account), None) => Ok(account),
-        (None, _) => Err(format!("no account {id:?}; see `aifuel account list`")),
-        _ => Err(format!("account id {id:?} exists for both providers; pass --provider")),
-    }
-}
-
-fn launch(store: &Store, account: &Account, command: &[String]) -> Result<u8, String> {
-    let provider = account.provider;
-    let spec = provider.spec();
-    if store.active(provider)?.is_some_and(|active| active.id == account.id) {
+    if default.is_some_and(|active| active.id == account.id) {
         return Err(format!(
             "{} is the default {} login: a second session would race it on the rotating refresh token. \
              Run the plain command, or `aifuel account switch {} <other>` first.",
@@ -88,24 +149,210 @@ fn launch(store: &Store, account: &Account, command: &[String]) -> Result<u8, St
             provider.as_str()
         ));
     }
-    let dir = store.profile_dir(provider, &account.id);
-    link_shared(spec, store.home(), &dir)?;
-    let status = Command::new(&command[0])
-        .args(&command[1..])
-        .env(spec.env_var, &dir)
-        .status()
-        .map_err(|error| format!("could not start {}: {error}", command[0]))?;
-    Ok(status.code().unwrap_or(1).clamp(0, 255) as u8)
+    Ok(account)
 }
 
-#[cfg(test)]
-pub(super) fn launch_for_test(store: &Store, id: &str, command: &[&str]) -> Result<u8, String> {
-    let account = store
-        .load()?
-        .accounts
-        .into_iter()
-        .find(|account| account.id == id)
-        .ok_or("no such account")?;
-    let command: Vec<String> = command.iter().map(|part| (*part).to_owned()).collect();
-    launch(store, &account, &command)
+pub(super) struct Session<'a> {
+    store: &'a Store,
+    spec: &'static Spec,
+    current: Account,
+    dir: PathBuf,
+    monitoring: ProviderMonitoring,
+    threshold: f64,
+    interval: Duration,
+    notes: Vec<String>,
+}
+
+impl<'a> Session<'a> {
+    pub(super) fn start(
+        store: &'a Store,
+        current: Account,
+        threshold: f64,
+        interval: Duration,
+    ) -> Result<Self, String> {
+        let spec = current.provider.spec();
+        let dir = store.run_dir(current.provider);
+        create_private_dir(&dir)?;
+        let session = Self {
+            store,
+            spec,
+            current,
+            dir,
+            monitoring: monitoring(store)?,
+            threshold,
+            interval,
+            notes: Vec::new(),
+        };
+        // Carry over the harness's own state next to the credentials
+        // (Claude's trust and onboarding choices live in `.claude.json`).
+        let default = spec.default_layout(store.home());
+        let scratch = spec.profile_layout(&session.dir);
+        if default.identity != default.credentials && default.identity.exists() {
+            std::fs::copy(&default.identity, &scratch.identity).map_err(|error| {
+                format!("could not seed {}: {error}", scratch.identity.display())
+            })?;
+        }
+        link_shared(spec, store.home(), &session.dir)?;
+        session.install_current()?;
+        Ok(session)
+    }
+
+    fn credentials(&self) -> PathBuf {
+        self.spec.profile_layout(&self.dir).credentials
+    }
+
+    fn install_current(&self) -> Result<(), String> {
+        let login = self.store.read_profile(&self.current)?;
+        self.spec
+            .write_login(&self.spec.profile_layout(&self.dir), &login)
+    }
+
+    /// Persist the harness's possibly refreshed tokens into the profile of
+    /// the account they belong to, so a rotated refresh token is never lost.
+    fn sync_back(&self) -> Result<(), String> {
+        let Ok(login) = self.spec.read_login(&self.spec.profile_layout(&self.dir)) else {
+            return Ok(());
+        };
+        let _lock = self.store.lock()?;
+        let owner = self.store.load()?.accounts.into_iter().find(|account| {
+            account.provider == self.current.provider && account.identity == login.identity
+        });
+        match owner {
+            Some(account) => self.store.write_profile(&account, &login),
+            None => Ok(()),
+        }
+    }
+
+    /// Move the scratch login to the best other account, if one is better.
+    async fn swap_to_best(&mut self) -> Result<bool, String> {
+        let provider = self.current.provider;
+        let views = collect_views(self.store, Some(provider), false).await?;
+        let mut others = candidates(&views, provider, false);
+        others.retain(|candidate| candidate.id != self.current.id);
+        let Some(best) = pick_best(&others).map(|best| best.id.clone()) else {
+            return Ok(false);
+        };
+        self.sync_back()?;
+        let from = std::mem::replace(&mut self.current, self.store.find(provider, &best)?);
+        self.install_current()?;
+        self.notes.push(format!(
+            "moved from {} to {}",
+            from.label, self.current.label
+        ));
+        Ok(true)
+    }
+
+    async fn headroom(&self) -> Option<f64> {
+        let usage =
+            collect_usage(&self.monitoring, self.current.provider, &self.credentials()).await;
+        (usage.status == aifuel_core::ProviderStatus::Ok)
+            .then(|| tightest(&usage.windows).map(|(remaining, _)| remaining))
+            .flatten()
+    }
+
+    pub(super) async fn supervise(&mut self, command: &[String]) -> Result<u8, String> {
+        let mut args = command[1..].to_vec();
+        for _ in 0..=MAX_RELAUNCHES {
+            let started = SystemTime::now();
+            let mut child = Command::new(&command[0])
+                .args(&args)
+                .env(self.spec.env_var, &self.dir)
+                .stdin(Stdio::inherit())
+                .stdout(Stdio::inherit())
+                .stderr(Stdio::inherit())
+                .spawn()
+                .map_err(|error| format!("could not start {}: {error}", command[0]))?;
+            let outcome = self.watch(&mut child).await?;
+            self.sync_back()?;
+            let code = match outcome {
+                Watch::Exited(0) => return Ok(0),
+                Watch::Exited(code) => {
+                    // A failed run only continues elsewhere when the quota is
+                    // really why it failed.
+                    if self
+                        .headroom()
+                        .await
+                        .is_none_or(|left| left > EXHAUSTED_REMAINING)
+                    {
+                        return Ok(code);
+                    }
+                    code
+                }
+                Watch::LimitReached => 1,
+            };
+            if !self.swap_to_best().await? {
+                eprintln!(
+                    "aifuel: {} is out of quota and no other account has any",
+                    self.current.label
+                );
+                return Ok(code);
+            }
+            let session = (self.spec.find_session)(&self.dir, started);
+            args = (self.spec.resume_args)(session.as_deref());
+            eprintln!("aifuel: continuing on {}", self.current.label);
+        }
+        Err(format!("gave up after {MAX_RELAUNCHES} relaunches"))
+    }
+
+    /// Wait for the child while polling the account's quota once per
+    /// interval. Claude is switched in place; Codex is stopped when exhausted.
+    async fn watch(&mut self, child: &mut Child) -> Result<Watch, String> {
+        let mut ticks =
+            tokio::time::interval_at(tokio::time::Instant::now() + self.interval, self.interval);
+        let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
+        let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
+        let mut cooldown = 0_u32;
+        loop {
+            tokio::select! {
+                status = child.wait() => {
+                    let status = status.map_err(|error| error.to_string())?;
+                    return Ok(Watch::Exited(status.code().unwrap_or(1).clamp(0, 255) as u8));
+                }
+                // The terminal already delivered Ctrl-C to the child.
+                _ = interrupt.recv() => {}
+                _ = terminate.recv() => {
+                    stop(child).await;
+                    return Ok(Watch::Exited(143));
+                }
+                _ = ticks.tick() => {
+                    self.sync_back()?;
+                    cooldown = cooldown.saturating_sub(1);
+                    let Some(left) = self.headroom().await else { continue };
+                    if self.spec.live_reload {
+                        if 100.0 - left >= self.threshold && cooldown == 0 && !self.swap_to_best().await? {
+                            // Nothing better now; look again in a few polls.
+                            cooldown = 5;
+                        }
+                    } else if left <= EXHAUSTED_REMAINING {
+                        stop(child).await;
+                        return Ok(Watch::LimitReached);
+                    }
+                }
+            }
+        }
+    }
+
+    pub(super) fn finish(&self) {
+        let _ = self.sync_back();
+        let _ = std::fs::remove_dir_all(&self.dir);
+        for note in &self.notes {
+            eprintln!("aifuel: {note}");
+        }
+    }
+}
+
+/// SIGTERM first so the harness can restore the terminal, then SIGKILL.
+async fn stop(child: &mut Child) {
+    if let Some(pid) = child.id() {
+        let _ = Command::new("kill")
+            .args(["-TERM", &pid.to_string()])
+            .status()
+            .await;
+    }
+    if tokio::time::timeout(TERMINATE_GRACE, child.wait())
+        .await
+        .is_err()
+    {
+        let _ = child.kill().await;
+    }
 }

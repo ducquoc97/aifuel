@@ -7,6 +7,7 @@ use aifuel_core::{ProviderStatus, ProviderUsage, QuotaWindow};
 use aifuel_providers::{CollectionConfig, ProviderMonitoring};
 use serde::Serialize;
 use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -51,10 +52,7 @@ pub async fn collect_views(
         .into_iter()
         .filter(|account| only.is_none_or(|provider| account.provider == provider))
         .collect();
-    let monitoring = Arc::new(ProviderMonitoring::new(
-        store.home(),
-        CollectionConfig::from_environment(),
-    )?);
+    let monitoring = Arc::new(monitoring(store)?);
     let mut active = HashMap::new();
     for provider in super::spec::PROVIDERS {
         active.insert(provider, store.active(provider)?.map(|account| account.id));
@@ -77,10 +75,8 @@ pub async fn collect_views(
             let usage = match cached_usage(&key, cached) {
                 Some(usage) => usage,
                 None => {
-                    let usage = match account.provider {
-                        Provider::Claude => monitoring.collect_claude_at(&layout.credentials).await,
-                        Provider::Codex => monitoring.collect_codex_at(&layout.credentials).await,
-                    };
+                    let usage =
+                        collect_usage(&monitoring, account.provider, &layout.credentials).await;
                     store_usage(key, &usage);
                     usage
                 }
@@ -92,10 +88,24 @@ pub async fn collect_views(
     while let Some(joined) = tasks.join_next().await {
         views.push(joined.map_err(|error| format!("quota task failed: {error}"))?);
     }
-    views.sort_by(|a, b| {
-        (a.provider, !a.active, &a.label).cmp(&(b.provider, !b.active, &b.label))
-    });
+    views.sort_by(|a, b| (a.provider, !a.active, &a.label).cmp(&(b.provider, !b.active, &b.label)));
     Ok(views)
+}
+
+/// One account's live usage from the credential file at `credentials`.
+pub async fn collect_usage(
+    monitoring: &ProviderMonitoring,
+    provider: Provider,
+    credentials: &Path,
+) -> ProviderUsage {
+    match provider {
+        Provider::Claude => monitoring.collect_claude_at(credentials).await,
+        Provider::Codex => monitoring.collect_codex_at(credentials).await,
+    }
+}
+
+pub fn monitoring(store: &Store) -> Result<ProviderMonitoring, String> {
+    ProviderMonitoring::new(store.home(), CollectionConfig::from_environment())
 }
 
 fn view(account: &Account, active: bool, usage: ProviderUsage) -> AccountView {
@@ -129,7 +139,7 @@ fn store_usage(key: (Provider, String), usage: &ProviderUsage) {
 }
 
 /// Remaining percent of the tightest window and when that window resets.
-fn tightest(windows: &[QuotaWindow]) -> Option<(f64, Option<f64>)> {
+pub fn tightest(windows: &[QuotaWindow]) -> Option<(f64, Option<f64>)> {
     windows
         .iter()
         .filter_map(|window| {
@@ -162,7 +172,11 @@ pub fn pick_best(candidates: &[Candidate]) -> Option<&Candidate> {
 }
 
 /// Usable candidates among `views`, optionally excluding the active account.
-pub fn candidates(views: &[AccountView], provider: Provider, include_active: bool) -> Vec<Candidate> {
+pub fn candidates(
+    views: &[AccountView],
+    provider: Provider,
+    include_active: bool,
+) -> Vec<Candidate> {
     views
         .iter()
         .filter(|view| view.provider == provider && (include_active || !view.active))

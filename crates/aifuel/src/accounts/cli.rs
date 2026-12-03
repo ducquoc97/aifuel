@@ -76,10 +76,17 @@ fn list(args: &[String]) -> Result<u8, String> {
 
 fn print_view(view: &AccountView) {
     let marker = if view.active { "*" } else { " " };
-    let plan = view.plan.as_deref().map(|plan| format!(" [{plan}]")).unwrap_or_default();
+    let plan = view
+        .plan
+        .as_deref()
+        .map(|plan| format!(" [{plan}]"))
+        .unwrap_or_default();
     println!("  {marker} {}  ({}){plan}", view.label, view.id);
     if !view.ok {
-        println!("      {}", view.detail.as_deref().unwrap_or("usage unavailable"));
+        println!(
+            "      {}",
+            view.detail.as_deref().unwrap_or("usage unavailable")
+        );
         return;
     }
     for window in &view.windows {
@@ -167,9 +174,17 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
     };
     let report = switch::switch(&store, provider, &id)?;
     if report.already_active {
-        println!("{} is already the default {} login.", report.target.label, provider.as_str());
+        println!(
+            "{} is already the default {} login.",
+            report.target.label,
+            provider.as_str()
+        );
     } else {
-        println!("Switched the default {} login to {}.", provider.as_str(), report.target.label);
+        println!(
+            "Switched the default {} login to {}.",
+            provider.as_str(),
+            report.target.label
+        );
     }
     print_resume_hint(provider);
     Ok(0)
@@ -177,14 +192,17 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
 
 pub(super) fn print_resume_hint(provider: Provider) {
     let spec = provider.spec();
-    let resume = spec.resume_args.join(" ");
-    match provider {
-        Provider::Claude => println!(
-            "A running claude session picks the new login up on its next request; to resume the last conversation in a new one: claude {resume}"
-        ),
-        Provider::Codex => println!(
-            "A running codex session keeps the old login; restart it to continue the same conversation: codex {resume}"
-        ),
+    let resume = (spec.resume_args)(None).join(" ");
+    if spec.live_reload {
+        println!(
+            "A running {name} session picks the new login up on its next request; to reopen the last conversation in a new one: {name} {resume}",
+            name = provider.as_str()
+        );
+    } else {
+        println!(
+            "A running {name} session keeps the old login; restart it to continue the same conversation: {name} {resume}",
+            name = provider.as_str()
+        );
     }
 }
 

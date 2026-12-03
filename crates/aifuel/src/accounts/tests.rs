@@ -1,7 +1,7 @@
 use super::auto::{Decision, decide};
 use super::ops::{import_file, snapshot_default};
 use super::quota::{AccountView, Candidate, pick_best};
-use super::run::launch_for_test;
+use super::run::{Session, choose};
 use super::spec::Provider;
 use super::store::{AddOutcome, Store};
 use super::switch::switch;
@@ -12,13 +12,18 @@ use serde_json::{Value, json};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::Duration;
 
 /// A scratch home + config pair under target/, never the real ones.
 fn scratch() -> Store {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/account-tests")
-        .join(format!("{}-{}", std::process::id(), NEXT.fetch_add(1, Ordering::SeqCst)));
+        .join(format!(
+            "{}-{}",
+            std::process::id(),
+            NEXT.fetch_add(1, Ordering::SeqCst)
+        ));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(root.join("home")).unwrap();
     Store::new(root.join("home"), root.join("config/aifuel"))
@@ -29,7 +34,8 @@ fn write_claude_login(store: &Store, uuid: &str, email: &str, token: &str) {
     fs::create_dir_all(home.join(".claude")).unwrap();
     fs::write(
         home.join(".claude/.credentials.json"),
-        json!({"claudeAiOauth": {"accessToken": token, "refreshToken": format!("r-{token}")}}).to_string(),
+        json!({"claudeAiOauth": {"accessToken": token, "refreshToken": format!("r-{token}")}})
+            .to_string(),
     )
     .unwrap();
     let path = home.join(".claude.json");
@@ -62,9 +68,16 @@ fn snapshot_dedupes_by_identity_and_refreshes_tokens() {
 
     write_claude_login(&store, "u1", "dq@example.com", "t2");
     let (again, outcome) = snapshot_default(&store, Provider::Claude, None).unwrap();
-    assert_eq!((again.id, outcome), ("dq".to_owned(), AddOutcome::Refreshed));
+    assert_eq!(
+        (again.id, outcome),
+        ("dq".to_owned(), AddOutcome::Refreshed)
+    );
     assert_eq!(store.load().unwrap().accounts.len(), 1);
-    let profile = read(store.profile_dir(Provider::Claude, "dq").join(".credentials.json"));
+    let profile = read(
+        store
+            .profile_dir(Provider::Claude, "dq")
+            .join(".credentials.json"),
+    );
     assert_eq!(profile["claudeAiOauth"]["accessToken"], "t2");
 
     write_claude_login(&store, "u2", "dq@other.com", "t3");
@@ -86,12 +99,19 @@ fn switch_installs_target_patches_only_oauth_account_and_syncs_previous_back() {
     assert_eq!(report.previous.unwrap().id, "b");
 
     let home = store.home();
-    assert_eq!(read(home.join(".claude/.credentials.json"))["claudeAiOauth"]["accessToken"], "a1");
+    assert_eq!(
+        read(home.join(".claude/.credentials.json"))["claudeAiOauth"]["accessToken"],
+        "a1"
+    );
     let config = read(home.join(".claude.json"));
     assert_eq!(config["oauthAccount"]["emailAddress"], "a@example.com");
     assert_eq!(config["numStartups"], 7);
     assert_eq!(config["projects"]["/x"]["a"], 1);
-    let synced = read(store.profile_dir(Provider::Claude, "b").join(".credentials.json"));
+    let synced = read(
+        store
+            .profile_dir(Provider::Claude, "b")
+            .join(".credentials.json"),
+    );
     assert_eq!(synced["claudeAiOauth"]["accessToken"], "b2");
     assert_eq!(store.active(Provider::Claude).unwrap().unwrap().id, "a");
     assert!(store.backup_dir().join(".claude.json.bak").exists());
@@ -117,22 +137,46 @@ fn run_sets_profile_env_links_shared_items_and_refuses_the_active_account() {
     fs::create_dir_all(store.home().join(".codex/sessions")).unwrap();
     for (name, sub) in [("p", "s1"), ("q", "s2")] {
         let file = store.home().join(format!("auth_{name}.json"));
-        fs::write(&file, codex_auth(sub, &format!("{name}@example.com"), "acct", "tok")).unwrap();
+        fs::write(
+            &file,
+            codex_auth(sub, &format!("{name}@example.com"), "acct", "tok"),
+        )
+        .unwrap();
         import_file(&store, Provider::Codex, &file, Some(name)).unwrap();
     }
     switch(&store, Provider::Codex, "p").unwrap();
 
-    assert!(launch_for_test(&store, "p", &["true"]).unwrap_err().contains("default codex login"));
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let refused = rt
+        .block_on(choose(&store, Provider::Codex, Some("p")))
+        .unwrap_err();
+    assert!(refused.contains("default codex login"));
 
-    let dir = store.profile_dir(Provider::Codex, "q");
-    let check = format!("test \"$CODEX_HOME\" = '{}'", dir.display());
-    assert_eq!(launch_for_test(&store, "q", &["sh", "-c", &check]).unwrap(), 0);
-    let link = fs::read_link(dir.join("sessions")).unwrap();
+    let account = rt
+        .block_on(choose(&store, Provider::Codex, Some("q")))
+        .unwrap();
+    let mut session = Session::start(&store, account, 90.0, Duration::from_secs(3600)).unwrap();
+    let scratch_dir = store.run_dir(Provider::Codex);
+    let check = format!("test \"$CODEX_HOME\" = '{}'", scratch_dir.display());
+    let command = ["sh".to_owned(), "-c".to_owned(), check];
+    assert_eq!(rt.block_on(session.supervise(&command)).unwrap(), 0);
+    let link = fs::read_link(scratch_dir.join("sessions")).unwrap();
     assert_eq!(link, store.home().join(".codex/sessions"));
+    session.finish();
+    assert!(!scratch_dir.exists());
 }
 
 fn window(remaining: f64, resets_at: f64) -> QuotaWindow {
-    QuotaWindow::new("w", "5h", Some(100.0 - remaining), Some(remaining), Some(resets_at))
+    QuotaWindow::new(
+        "w",
+        "5h",
+        Some(100.0 - remaining),
+        Some(remaining),
+        Some(resets_at),
+    )
 }
 
 fn view(id: &str, active: bool, ok: bool, windows: Vec<QuotaWindow>) -> AccountView {
@@ -156,9 +200,24 @@ fn best_account_has_most_headroom_on_its_tightest_window_then_soonest_reset() {
         headroom,
         resets_at,
     };
-    assert_eq!(pick(&[candidate("a", 20.0, Some(1.0)), candidate("b", 60.0, Some(9.0))]), Some("b".into()));
-    assert_eq!(pick(&[candidate("a", 50.0, Some(9.0)), candidate("b", 50.0, Some(3.0))]), Some("b".into()));
-    assert_eq!(pick(&[candidate("a", 50.0, None), candidate("b", 50.0, Some(3.0))]), Some("b".into()));
+    assert_eq!(
+        pick(&[
+            candidate("a", 20.0, Some(1.0)),
+            candidate("b", 60.0, Some(9.0))
+        ]),
+        Some("b".into())
+    );
+    assert_eq!(
+        pick(&[
+            candidate("a", 50.0, Some(9.0)),
+            candidate("b", 50.0, Some(3.0))
+        ]),
+        Some("b".into())
+    );
+    assert_eq!(
+        pick(&[candidate("a", 50.0, None), candidate("b", 50.0, Some(3.0))]),
+        Some("b".into())
+    );
     assert_eq!(pick(&[]), None);
 }
 
@@ -168,11 +227,25 @@ fn auto_switches_only_past_threshold_to_a_usable_better_account() {
     let views = vec![
         view("active", true, true, tight.clone()),
         view("broken", false, false, vec![window(100.0, 1.0)]),
-        view("ok", false, true, vec![window(70.0, 2.0), window(80.0, 3.0)]),
+        view(
+            "ok",
+            false,
+            true,
+            vec![window(70.0, 2.0), window(80.0, 3.0)],
+        ),
     ];
-    assert_eq!(decide(&views, Provider::Claude, 90.0), Decision::Switch("ok".into()));
+    assert_eq!(
+        decide(&views, Provider::Claude, 90.0),
+        Decision::Switch("ok".into())
+    );
     assert_eq!(decide(&views, Provider::Claude, 99.0), Decision::Stay);
 
-    let only_worse = vec![view("active", true, true, tight), view("low", false, true, vec![window(2.0, 1.0)])];
-    assert_eq!(decide(&only_worse, Provider::Claude, 90.0), Decision::NoBetterAccount);
+    let only_worse = vec![
+        view("active", true, true, tight),
+        view("low", false, true, vec![window(2.0, 1.0)]),
+    ];
+    assert_eq!(
+        decide(&only_worse, Provider::Claude, 90.0),
+        Decision::NoBetterAccount
+    );
 }

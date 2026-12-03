@@ -7,6 +7,7 @@ use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::{Path, PathBuf};
+use std::time::SystemTime;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -43,8 +44,15 @@ pub struct Spec {
     pub env_var: &'static str,
     /// Command that signs a fresh profile in.
     pub login_command: &'static [&'static str],
-    /// Arguments that reopen the most recent conversation.
-    pub resume_args: &'static [&'static str],
+    /// Whether a running session re-reads its credentials, so a switch takes
+    /// effect without a restart (observed: Claude yes, Codex no).
+    pub live_reload: bool,
+    /// Arguments that reopen a conversation: the given session id, or the
+    /// most recent one when None.
+    pub resume_args: fn(Option<&str>) -> Vec<String>,
+    /// The id of the newest conversation stored under a login directory that
+    /// was written at or after `since`, when the harness exposes ids.
+    pub find_session: fn(&Path, SystemTime) -> Option<String>,
     /// Items of the default login directory a profile shares by symlink, so
     /// conversations stay visible whichever account is signed in.
     pub shared_items: &'static [&'static str],
@@ -60,7 +68,9 @@ static CLAUDE: Spec = Spec {
     name: "Claude Code",
     env_var: "CLAUDE_CONFIG_DIR",
     login_command: &["claude"],
-    resume_args: &["--continue"],
+    live_reload: true,
+    resume_args: |_| vec!["--continue".to_owned()],
+    find_session: |_, _| None,
     shared_items: &[
         "settings.json",
         "CLAUDE.md",
@@ -88,7 +98,9 @@ static CODEX: Spec = Spec {
     name: "Codex CLI",
     env_var: "CODEX_HOME",
     login_command: &["codex", "login"],
-    resume_args: &["resume", "--last"],
+    live_reload: false,
+    resume_args: |id| vec!["resume".to_owned(), id.unwrap_or("--last").to_owned()],
+    find_session: newest_codex_session,
     shared_items: &["sessions", "config.toml", "AGENTS.md", "prompts", "skills"],
     default_dir: ".codex",
     read_login: read_codex,
@@ -156,11 +168,17 @@ fn read_claude(layout: &Layout) -> Result<Login, String> {
     let credentials = std::fs::read(&layout.credentials)
         .map_err(|error| format!("could not read {}: {error}", layout.credentials.display()))?;
     let parsed: Value = serde_json::from_slice(&credentials).map_err(|error| {
-        format!("{} is not valid JSON: {error}", layout.credentials.display())
+        format!(
+            "{} is not valid JSON: {error}",
+            layout.credentials.display()
+        )
     })?;
-    let oauth = parsed
-        .get("claudeAiOauth")
-        .ok_or_else(|| format!("{} has no claudeAiOauth login", layout.credentials.display()))?;
+    let oauth = parsed.get("claudeAiOauth").ok_or_else(|| {
+        format!(
+            "{} has no claudeAiOauth login",
+            layout.credentials.display()
+        )
+    })?;
     let account = read_json(&layout.identity)
         .ok()
         .and_then(|config| config.get("oauthAccount").cloned());
@@ -209,14 +227,20 @@ fn read_codex(layout: &Layout) -> Result<Login, String> {
     let credentials = std::fs::read(&layout.credentials)
         .map_err(|error| format!("could not read {}: {error}", layout.credentials.display()))?;
     let parsed: Value = serde_json::from_slice(&credentials).map_err(|error| {
-        format!("{} is not valid JSON: {error}", layout.credentials.display())
-    })?;
-    let tokens = parsed.get("tokens").filter(|tokens| tokens.is_object()).ok_or_else(|| {
         format!(
-            "{} has no ChatGPT login tokens (API-key logins are not managed as accounts)",
+            "{} is not valid JSON: {error}",
             layout.credentials.display()
         )
     })?;
+    let tokens = parsed
+        .get("tokens")
+        .filter(|tokens| tokens.is_object())
+        .ok_or_else(|| {
+            format!(
+                "{} has no ChatGPT login tokens (API-key logins are not managed as accounts)",
+                layout.credentials.display()
+            )
+        })?;
     let claims = tokens
         .get("id_token")
         .and_then(Value::as_str)
@@ -252,4 +276,30 @@ fn read_codex(layout: &Layout) -> Result<Login, String> {
 fn jwt_claims(token: &str) -> Option<Value> {
     let payload = token.split('.').nth(1)?;
     serde_json::from_slice(&URL_SAFE_NO_PAD.decode(payload).ok()?).ok()
+}
+
+/// Codex stores each conversation as `sessions/Y/M/D/rollout-<time>-<uuid>.jsonl`.
+fn newest_codex_session(dir: &Path, since: SystemTime) -> Option<String> {
+    let mut newest: Option<(SystemTime, String)> = None;
+    let mut pending = vec![dir.join("sessions")];
+    while let Some(current) = pending.pop() {
+        for entry in std::fs::read_dir(&current).into_iter().flatten().flatten() {
+            let path = entry.path();
+            if path.is_dir() {
+                pending.push(path);
+                continue;
+            }
+            let name = path.file_stem()?.to_str()?.to_owned();
+            let modified = entry.metadata().ok()?.modified().ok()?;
+            // The uuid is the last 36 characters of `rollout-<time>-<uuid>`.
+            if name.starts_with("rollout-")
+                && name.len() > 36
+                && modified >= since
+                && newest.as_ref().is_none_or(|(best, _)| modified > *best)
+            {
+                newest = Some((modified, name[name.len() - 36..].to_owned()));
+            }
+        }
+    }
+    newest.map(|(_, id)| id)
 }

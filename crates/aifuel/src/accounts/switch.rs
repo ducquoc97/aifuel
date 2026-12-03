@@ -26,11 +26,10 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
 
     let mut previous = None;
     if let Ok(current) = spec.read_login(&layout) {
-        previous = store
-            .load()?
-            .accounts
-            .into_iter()
-            .find(|account| account.provider == provider && account.identity == current.identity);
+        previous =
+            store.load()?.accounts.into_iter().find(|account| {
+                account.provider == provider && account.identity == current.identity
+            });
         if let Some(account) = &previous {
             store.write_profile(account, &current)?;
             if account.id == target.id {

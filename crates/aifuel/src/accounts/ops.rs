@@ -1,8 +1,8 @@
 //! Ways an account enters the registry, and shared-item linking for profiles.
 
+use super::fsutil::create_private_dir;
 use super::spec::{Layout, Provider, Spec};
 use super::store::{Account, AddOutcome, Store};
-use super::fsutil::create_private_dir;
 use std::path::Path;
 use std::process::Command;
 
@@ -60,7 +60,9 @@ pub fn login_new(
             .status()
             .map_err(|error| format!("could not start {program}: {error}"))?;
         if !status.success() {
-            return Err(format!("{program} exited with {status}; nothing registered"));
+            return Err(format!(
+                "{program} exited with {status}; nothing registered"
+            ));
         }
         let login = spec
             .read_login(&spec.profile_layout(&pending))

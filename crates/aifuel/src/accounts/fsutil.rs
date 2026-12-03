@@ -9,7 +9,8 @@ use std::path::Path;
 pub(super) fn read_json(path: &Path) -> Result<Value, String> {
     let text = fs::read_to_string(path)
         .map_err(|error| format!("could not read {}: {error}", path.display()))?;
-    serde_json::from_str(&text).map_err(|error| format!("{} is not valid JSON: {error}", path.display()))
+    serde_json::from_str(&text)
+        .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))
 }
 
 pub(super) fn create_private_dir(path: &Path) -> Result<(), String> {
@@ -23,7 +24,8 @@ pub(super) fn create_private_dir(path: &Path) -> Result<(), String> {
             .map_err(|error| format!("could not create {}: {error}", path.display()))
     }
     #[cfg(not(unix))]
-    fs::create_dir_all(path).map_err(|error| format!("could not create {}: {error}", path.display()))
+    fs::create_dir_all(path)
+        .map_err(|error| format!("could not create {}: {error}", path.display()))
 }
 
 /// Write `bytes` to `path` through a sibling temp file and a rename, so a

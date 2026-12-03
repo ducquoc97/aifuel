@@ -104,6 +104,15 @@ impl Store {
             .join(id)
     }
 
+    /// Scratch login directory for one supervised `account run`.
+    pub(super) fn run_dir(&self, provider: Provider) -> PathBuf {
+        self.config_dir.join("accounts/runs").join(format!(
+            "{}-{}",
+            provider.as_str(),
+            std::process::id()
+        ))
+    }
+
     pub(super) fn backup_dir(&self) -> PathBuf {
         self.config_dir.join("accounts/backups")
     }
@@ -115,7 +124,11 @@ impl Store {
         let path = dir.join(".lock");
         let started = Instant::now();
         loop {
-            match fs::OpenOptions::new().write(true).create_new(true).open(&path) {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
                 Ok(_) => return Ok(LockGuard(path)),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     let stale = fs::metadata(&path)
@@ -232,7 +245,10 @@ impl Store {
                     .iter()
                     .any(|account| account.provider == provider && account.id == id)
                 {
-                    return Err(format!("{} account id {id:?} is already in use", provider.as_str()));
+                    return Err(format!(
+                        "{} account id {id:?} is already in use",
+                        provider.as_str()
+                    ));
                 }
                 let account = Account {
                     provider,
@@ -305,7 +321,11 @@ fn unique_id(index: &Index, provider: Provider, label: &str) -> String {
         .chars()
         .take(24)
         .collect();
-    let base = if base.is_empty() { "account".to_owned() } else { base };
+    let base = if base.is_empty() {
+        "account".to_owned()
+    } else {
+        base
+    };
     let taken = |id: &str| {
         index
             .accounts

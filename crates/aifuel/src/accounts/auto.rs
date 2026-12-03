@@ -20,7 +20,10 @@ pub enum Decision {
 /// or past `threshold` percent used and another usable account has more
 /// headroom. Accounts with errors are never candidates.
 pub fn decide(views: &[AccountView], provider: Provider, threshold: f64) -> Decision {
-    let Some(active) = views.iter().find(|view| view.provider == provider && view.active) else {
+    let Some(active) = views
+        .iter()
+        .find(|view| view.provider == provider && view.active)
+    else {
         return Decision::Stay;
     };
     let Some((headroom, _)) = active.headroom() else {
@@ -62,9 +65,15 @@ pub fn command(args: &[String]) -> Result<u8, String> {
                         .ok_or("--threshold must be a percentage between 1 and 100")?,
                 );
             }
-            "--interval" => interval = parse_interval(&next_value(args, &mut index, "--interval")?)?,
+            "--interval" => {
+                interval = parse_interval(&next_value(args, &mut index, "--interval")?)?
+            }
             "--provider" => {
-                provider = Some(parse_provider(Some(&next_value(args, &mut index, "--provider")?))?);
+                provider = Some(parse_provider(Some(&next_value(
+                    args,
+                    &mut index,
+                    "--provider",
+                )?))?);
             }
             "--once" => once = true,
             other => return Err(format!("unknown argument {other:?} for account auto")),
@@ -78,7 +87,10 @@ pub fn command(args: &[String]) -> Result<u8, String> {
     };
     let runtime = runtime()?;
     loop {
-        for candidate in PROVIDERS.into_iter().filter(|p| provider.is_none_or(|only| only == *p)) {
+        for candidate in PROVIDERS
+            .into_iter()
+            .filter(|p| provider.is_none_or(|only| only == *p))
+        {
             if let Err(error) = tick(&runtime, &store, candidate, threshold) {
                 eprintln!("aifuel: auto {}: {error}", candidate.as_str());
             }
@@ -98,20 +110,30 @@ fn tick(
 ) -> Result<(), String> {
     let views = runtime.block_on(collect_views(store, Some(provider), false))?;
     match decide(&views, provider, threshold) {
-        Decision::Stay => println!("{}: active account is under {threshold}% used.", provider.as_str()),
+        Decision::Stay => println!(
+            "{}: active account is under {threshold}% used.",
+            provider.as_str()
+        ),
         Decision::NoBetterAccount => {
-            println!("{}: active account is over {threshold}% used and no better account exists.", provider.as_str());
+            println!(
+                "{}: active account is over {threshold}% used and no better account exists.",
+                provider.as_str()
+            );
         }
         Decision::Switch(id) => {
             let report = switch::switch(store, provider, &id)?;
-            println!("{}: switched the default login to {}.", provider.as_str(), report.target.label);
+            println!(
+                "{}: switched the default login to {}.",
+                provider.as_str(),
+                report.target.label
+            );
             print_resume_hint(provider);
         }
     }
     Ok(())
 }
 
-fn parse_interval(value: &str) -> Result<Duration, String> {
+pub(super) fn parse_interval(value: &str) -> Result<Duration, String> {
     let (digits, unit) = match value.char_indices().find(|(_, c)| !c.is_ascii_digit()) {
         Some((at, _)) => value.split_at(at),
         None => (value, "s"),
