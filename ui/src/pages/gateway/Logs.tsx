@@ -1,3 +1,4 @@
+import { Monogram } from "@/components/Monogram";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
@@ -130,9 +131,21 @@ export default function Logs() {
                   <TableCell className="whitespace-nowrap font-mono text-xs" title={fmtTime(e.ts_unix)}>
                     {relTime(e.ts_unix)}
                   </TableCell>
-                  <TableCell className="font-mono text-xs">{e.model}</TableCell>
                   <TableCell className="font-mono text-xs">
-                    {e.integration || <span className="text-ink-ter">-</span>}
+                    <span className="inline-flex items-center gap-1.5">
+                      {e.model && <Monogram name={e.model} size="inline" />}
+                      {e.model}
+                    </span>
+                  </TableCell>
+                  <TableCell className="font-mono text-xs">
+                    {e.integration ? (
+                      <span className="inline-flex items-center gap-1.5">
+                        <Monogram name={e.integration} size="inline" />
+                        {e.integration}
+                      </span>
+                    ) : (
+                      <span className="text-ink-ter">-</span>
+                    )}
                   </TableCell>
                   <TableCell>
                     <span

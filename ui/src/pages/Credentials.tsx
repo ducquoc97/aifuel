@@ -1,3 +1,4 @@
+import { Monogram } from "@/components/Monogram";
 import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -81,8 +82,9 @@ function CredentialRow({ entry, onChanged }: { entry: AuthEntry; onChanged: () =
   return (
     <div data-search-id={`credential:${entry.id}`} className="flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
       <div className="min-w-[240px] flex-1">
-        <div className="text-sm font-semibold tracking-[-0.008em]">
-          {entry.name} <span className="text-xs font-normal text-ink-48">{entry.id}</span>
+        <div className="flex items-center gap-2 text-sm font-semibold tracking-[-0.008em]">
+          <Monogram name={entry.id} size="inline" />
+          <span>{entry.name} <span className="text-xs font-normal text-ink-48">{entry.id}</span></span>
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {entry.stored ? (

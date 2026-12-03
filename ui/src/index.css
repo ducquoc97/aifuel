@@ -317,6 +317,22 @@ button, input, select, textarea { font: inherit }
 
 .dark .provider-icon { color: color-mix(in srgb, var(--ph, var(--ink-48)) 45%, #fff) }
 
+/* Brand marks are monochrome: they follow the theme ink, not the hue. */
+.provider-icon-brand,
+.dark .provider-icon-brand {
+  background: color-mix(in srgb, var(--ink) 7%, var(--canvas));
+  color: var(--ink);
+}
+.provider-icon-brand svg { width: 14px; height: 14px; display: block }
+.gw-node .provider-icon-brand svg { width: 16px; height: 16px }
+.provider-icon-inline {
+  width: 16px; height: 16px; border-radius: 0; background: none;
+  font-size: 10px; vertical-align: -3px;
+}
+.provider-icon-inline.provider-icon-brand,
+.dark .provider-icon-inline.provider-icon-brand { background: none }
+.provider-icon-inline svg { width: 16px; height: 16px }
+
 /* Skeleton shimmer for streaming usage cards. */
 .skel {
   background: linear-gradient(100deg, var(--fill-4) 30%, var(--fill-2) 50%, var(--fill-4) 70%);

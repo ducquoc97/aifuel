@@ -1,3 +1,4 @@
+import { Monogram } from "@/components/Monogram";
 import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, X } from "lucide-react";
@@ -174,7 +175,10 @@ export function GlobalSearch({ pages }: { pages: SearchItem[] }) {
                       i === active ? "bg-accent-tint text-ink" : "text-ink-80",
                     )}
                   >
-                    <span className="min-w-0 truncate font-medium">{r.label}</span>
+                    <span className="flex min-w-0 items-center gap-2">
+                      {r.icon && <Monogram name={r.icon} size="inline" />}
+                      <span className="min-w-0 truncate font-medium">{r.label}</span>
+                    </span>
                     {r.hint && <span className="min-w-0 flex-none max-w-[45%] truncate text-xs text-ink-48">{r.hint}</span>}
                   </div>
                 </li>

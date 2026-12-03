@@ -13,6 +13,8 @@ export interface SearchItem {
   kind: SearchKind;
   label: string;
   hint?: string;
+  // Provider/model id that picks the brand icon.
+  icon?: string;
   to: string;
   // data-search-id of the element to scroll to after navigating.
   target?: string;
@@ -43,25 +45,25 @@ export function loadSearchItems(): Promise<SearchItem[]> {
       const out: SearchItem[] = [];
       if (acc.status === "fulfilled")
         for (const a of acc.value.accounts ?? [])
-          out.push({ id: `acc:${a.provider}:${a.id}`, kind: "Accounts", label: a.label, hint: a.provider === "claude" ? "Claude Code" : "Codex CLI", to: "/accounts", target: `account:${a.provider}:${a.id}` });
+          out.push({ id: `acc:${a.provider}:${a.id}`, kind: "Accounts", icon: a.provider, label: a.label, hint: a.provider === "claude" ? "Claude Code" : "Codex CLI", to: "/accounts", target: `account:${a.provider}:${a.id}` });
       if (prov.status === "fulfilled")
         for (const p of prov.value.providers ?? [])
-          out.push({ id: `prov:${p.integration}`, kind: "Providers", label: p.integration, hint: p.kind, to: "/gateway/providers", target: `provider:${p.integration}` });
+          out.push({ id: `prov:${p.integration}`, kind: "Providers", icon: p.integration, label: p.integration, hint: p.kind, to: "/gateway/providers", target: `provider:${p.integration}` });
       if (routes.status === "fulfilled") {
         for (const [name, steps] of Object.entries(routes.value.combos ?? {}))
           out.push({ id: `combo:${name}`, kind: "Routes", label: name, hint: `dynamic · ${steps.length} steps`, to: "/gateway/routes", target: `route:combo:${name}` });
         for (const [name, sel] of Object.entries(routes.value.aliases ?? {}))
-          out.push({ id: `alias:${name}`, kind: "Routes", label: name, hint: `alias → ${sel}`, to: "/gateway/routes", target: `route:alias:${name}` });
+          out.push({ id: `alias:${name}`, kind: "Routes", icon: sel, label: name, hint: `alias → ${sel}`, to: "/gateway/routes", target: `route:alias:${name}` });
       }
       if (keys.status === "fulfilled")
         for (const k of keys.value.keys ?? [])
           out.push({ id: `key:${k.id}`, kind: "Keys", label: k.name || k.prefix, hint: k.revoked ? `${k.prefix} · revoked` : k.prefix, to: "/gateway/keys", target: `key:${k.id}` });
       if (auth.status === "fulfilled")
         for (const c of auth.value.integrations ?? [])
-          out.push({ id: `cred:${c.id}`, kind: "Credentials", label: c.name, hint: c.id, to: "/credentials", target: `credential:${c.id}` });
+          out.push({ id: `cred:${c.id}`, kind: "Credentials", icon: c.id, label: c.name, hint: c.id, to: "/credentials", target: `credential:${c.id}` });
       if (models.status === "fulfilled")
         for (const m of models.value)
-          out.push({ id: `model:${m.id}`, kind: "Models", label: m.id, to: "/gateway/routes" });
+          out.push({ id: `model:${m.id}`, kind: "Models", icon: m.id, label: m.id, to: "/gateway/routes" });
       cache = out;
       loadedAt = Date.now();
       return out;

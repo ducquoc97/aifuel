@@ -1,6 +1,8 @@
-// Provider monogram tiles stand in for brand icons: the dashboard
-// never fetches third-party icon assets, so each provider gets a
-// hue-keyed letter tile.
+import { BRAND_SVG } from "@/components/icons/brand-svg";
+
+// Provider icon: a monochrome brand mark (currentColor, follows the
+// theme) with a hue-keyed letter monogram fallback for unknown ids.
+// Icons ship inline, so the dashboard never fetches third-party assets.
 
 const PROVIDER_HUE: Record<string, string> = {
   anthropic: "#b04a2a", claude: "#b04a2a", antigravity: "#b04a2a",
@@ -16,18 +18,80 @@ const PROVIDER_HUE: Record<string, string> = {
   opencode: "#0e7490", auto: "#1d1d1f", typesafe: "#0e7490",
 };
 
+// Provider/vendor ids that share another id's brand mark.
+const ICON_ALIAS: Record<string, string> = {
+  google: "gemini", gemma: "gemini", "gemini-cli": "gemini",
+  siliconflow: "siliconcloud", togetherai: "together", "z-ai": "zai",
+  glm: "zhipu", grok: "xai", "x-ai": "xai", "meta-llama": "meta",
+  llama: "meta", lm_studio: "lmstudio", "lm-studio": "lmstudio",
+  moonshotai: "moonshot", "github-copilot": "copilot",
+  "claude-code": "claude", mistralai: "mistral", chatgpt: "openai",
+};
+
 // A selector's provider part: "groq:api-key/llama" -> "groq",
 // "openai/gpt-5" -> "openai", "codex" -> "codex".
-export function providerHue(name: string): string {
-  const key = String(name || "").toLowerCase().split(/[:/]/)[0];
-  return PROVIDER_HUE[key] || "#6b6b70";
+function providerKey(name: string): string {
+  return String(name || "").toLowerCase().split(/[:/]/)[0].trim();
 }
 
-export function Monogram({ name }: { name: string }) {
+export function providerHue(name: string): string {
+  return PROVIDER_HUE[providerKey(name)] || "#6b6b70";
+}
+
+// Bare model ids ("gpt-5", "gemini-2.5-pro", "claude-sonnet-4") carry
+// their vendor as a prefix.
+const MODEL_PREFIX: [RegExp, string][] = [
+  [/^(gpt|o\d|chatgpt|codex)/, "openai"],
+  [/^claude/, "claude"],
+  [/^gemini|^gemma/, "gemini"],
+  [/^(llama|meta-)/, "meta"],
+  [/^(kimi)/, "kimi"],
+  [/^(glm)/, "zhipu"],
+  [/^(qwen|qwq)/, "qwen"],
+  [/^(mistral|mixtral|codestral|ministral)/, "mistral"],
+  [/^deepseek/, "deepseek"],
+  [/^grok/, "xai"],
+  [/^minimax/, "minimax"],
+];
+
+export function brandIconId(name: string): string | null {
+  const key = providerKey(name);
+  const id = ICON_ALIAS[key] || key;
+  if (BRAND_SVG[id]) return id;
+  const bare = String(name || "").toLowerCase().split(":")[0];
+  const model = bare.includes("/") ? bare.split("/").slice(1).join("/") : bare;
+  for (const [re, icon] of MODEL_PREFIX) if (re.test(model)) return icon;
+  return null;
+}
+
+// size "tile" (default) draws the rounded tile used in card headers;
+// size "inline" draws a bare 16px mark beside text.
+export function Monogram({
+  name,
+  size = "tile",
+}: {
+  name: string;
+  size?: "tile" | "inline";
+}) {
+  const icon = brandIconId(name);
+  const cls = `provider-icon${size === "inline" ? " provider-icon-inline" : ""}`;
+  if (icon) {
+    return (
+      <span className={`${cls} provider-icon-brand`} aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          fill="currentColor"
+          fillRule="evenodd"
+          focusable="false"
+          dangerouslySetInnerHTML={{ __html: BRAND_SVG[icon] }}
+        />
+      </span>
+    );
+  }
   const lead = String(name || "").toLowerCase().match(/[a-z0-9]/);
   return (
     <span
-      className="provider-icon"
+      className={cls}
       style={{ ["--ph" as string]: providerHue(name) }}
       aria-hidden="true"
     >

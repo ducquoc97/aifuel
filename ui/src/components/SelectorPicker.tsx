@@ -1,3 +1,4 @@
+import { Monogram } from "@/components/Monogram";
 import { useMemo, useRef, useState, useEffect } from "react";
 import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
@@ -236,6 +237,7 @@ export function SelectorPicker({
 
   return (
     <div className={cn("flex items-center gap-1.5 flex-wrap min-w-0", stack && "flex-col items-stretch gap-1.5")}>
+      {value.agent && value.agent !== PICKER_RAW && <Monogram name={value.agent} size="inline" />}
       <Select
         aria-label="Agent integration"
         className={cn("min-w-[130px] max-w-[180px]", stack && "max-w-none w-full text-[11.5px]")}

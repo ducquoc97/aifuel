@@ -1,3 +1,4 @@
+import { Monogram } from "@/components/Monogram";
 import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
 import { toast } from "sonner";
 import { ChevronDown, Plus, X } from "lucide-react";
@@ -296,6 +297,7 @@ export default function Routes() {
                       shadowed
                     </Badge>
                   )}
+                  <Monogram name={combo ? table.combos[name][0] : table.aliases[name]} size="inline" />
                   <span className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-[11px] text-ink-48">
                     {preview}
                   </span>
