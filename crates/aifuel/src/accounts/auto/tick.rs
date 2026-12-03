@@ -49,14 +49,11 @@ pub fn step(
             Ok(Outcome::Stayed)
         }
         Decision::NoCandidate => Ok(Outcome::NoBetterAccount),
-        Decision::Exhausted => {
-            if !store
-                .auto_events()
-                .get(&provider)
-                .is_some_and(|e| e.exhausted)
-            {
+        Decision::Exhausted { next_reset } => {
+            let recorded = store.auto_events().get(&provider).cloned();
+            if !recorded.is_some_and(|e| e.exhausted && e.next_reset == next_reset) {
                 let _lock = store.lock()?;
-                store.set_auto_event(provider, Some(Event::exhausted()))?;
+                store.set_auto_event(provider, Some(Event::exhausted(next_reset)))?;
             }
             Ok(Outcome::Exhausted)
         }

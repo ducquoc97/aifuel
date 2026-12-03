@@ -198,6 +198,8 @@ pub(super) fn store_usage(key: (Provider, String), usage: &ProviderUsage) {
 }
 
 /// Remaining percent of the tightest window and when that window resets.
+/// Windows with no percent (unlimited or unknown) are ignored, never read
+/// as 0. When several windows tie, the one that resets last binds.
 pub fn tightest(windows: &[QuotaWindow]) -> Option<(f64, Option<f64>)> {
     windows
         .iter()
@@ -207,7 +209,12 @@ pub fn tightest(windows: &[QuotaWindow]) -> Option<(f64, Option<f64>)> {
                 .or_else(|| window.used_percent.map(|used| 100.0 - used))?;
             Some((remaining, window.resets_at))
         })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .min_by(|a, b| {
+            a.0.total_cmp(&b.0).then_with(|| {
+                b.1.unwrap_or(f64::NEG_INFINITY)
+                    .total_cmp(&a.1.unwrap_or(f64::NEG_INFINITY))
+            })
+        })
 }
 
 #[derive(Debug, Clone, PartialEq)]

@@ -18,6 +18,9 @@ pub struct Event {
     pub to: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub exhausted: bool,
+    /// Unix seconds when the soonest pool account comes back, when exhausted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next_reset: Option<f64>,
 }
 
 impl Event {
@@ -27,15 +30,17 @@ impl Event {
             from,
             to: Some(to),
             exhausted: false,
+            next_reset: None,
         }
     }
 
-    pub fn exhausted() -> Self {
+    pub fn exhausted(next_reset: Option<f64>) -> Self {
         Self {
             at: now(),
             from: None,
             to: None,
             exhausted: true,
+            next_reset,
         }
     }
 }

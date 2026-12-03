@@ -12,7 +12,10 @@ pub enum Decision {
     /// is left on it.
     NoCandidate,
     /// The active account is out and so is everything in the pool.
-    Exhausted,
+    /// `next_reset` is when the soonest of them comes back, when known.
+    Exhausted {
+        next_reset: Option<f64>,
+    },
 }
 
 /// Switch when the active account's tightest window is at or under the
@@ -46,7 +49,15 @@ pub fn decide(views: &[AccountView], provider: Provider, config: &AutoRotate) ->
         .collect();
     match pick_best(&others) {
         Some(best) if best.headroom > remaining => Decision::Switch(best.id.clone()),
-        _ if remaining <= 0.0 => Decision::Exhausted,
+        _ if remaining <= 0.0 => Decision::Exhausted {
+            next_reset: views
+                .iter()
+                .filter(|view| {
+                    view.provider == provider && (view.active || config.allows(&view.id))
+                })
+                .filter_map(|view| view.headroom()?.1)
+                .min_by(f64::total_cmp),
+        },
         _ => Decision::NoCandidate,
     }
 }
