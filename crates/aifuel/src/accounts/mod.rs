@@ -1,0 +1,19 @@
+//! Multiple Claude Code and Codex CLI logins per machine: register them,
+//! see each one's quota, switch the default login, or run several side by
+//! side. Separate from Routes/gateway and from `aifuel instance`.
+
+mod auto;
+pub mod cli;
+mod fsutil;
+mod ops;
+pub mod quota;
+mod run;
+mod spec;
+mod store;
+mod switch;
+#[cfg(test)]
+mod tests;
+
+pub use spec::Provider;
+pub use store::{Account, Store};
+pub use switch::switch;

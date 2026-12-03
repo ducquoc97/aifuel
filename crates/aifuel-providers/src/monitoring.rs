@@ -125,6 +125,16 @@ impl ProviderMonitoring {
         &self.home_dir
     }
 
+    /// Collect Claude usage for the credential file at `credentials`.
+    pub async fn collect_claude_at(&self, credentials: &Path) -> aifuel_core::ProviderUsage {
+        crate::claude::collect_at(self, credentials).await
+    }
+
+    /// Collect Codex usage for the `auth.json` at `credentials`.
+    pub async fn collect_codex_at(&self, credentials: &Path) -> aifuel_core::ProviderUsage {
+        crate::codex::collect_at(self, credentials).await
+    }
+
     /// Attach the runtime Integration set so integrations declaring a
     /// Monitoring Collection Contract produce typed observations alongside
     /// the catalog-provider collection.

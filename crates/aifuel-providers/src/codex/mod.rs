@@ -9,6 +9,7 @@ use crate::usage_helpers::{
 };
 use aifuel_core::{ProviderKey, ProviderUsage, QuotaWindow, ResetCredit, ResetCredits};
 use serde_json::Value;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -48,8 +49,25 @@ async fn collect_live(service: &ProviderMonitoring) -> ProviderUsage {
 }
 
 async fn collect_once(service: &ProviderMonitoring) -> ProviderUsage {
-    let path = service.home_dir.join(".codex/auth.json");
-    let credentials = match read_json(&path) {
+    collect_file(service, &service.home_dir.join(".codex/auth.json")).await
+}
+
+/// Collect usage with the auth file at `path` instead of the default login.
+/// Unlike the default login there is no app-server token refresh: the
+/// app-server would refresh the default login, not this file.
+pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> ProviderUsage {
+    let usage = collect_file(service, path).await;
+    match usage.detail.as_deref() {
+        Some(detail) if is_auth_error(detail) => ProviderUsage::error(
+            ProviderKey::Codex,
+            with_reauth_hint(detail, "codex login"),
+        ),
+        _ => usage,
+    }
+}
+
+async fn collect_file(service: &ProviderMonitoring, path: &Path) -> ProviderUsage {
+    let credentials = match read_json(path) {
         Ok(value) => value,
         Err(error) => return ProviderUsage::error(ProviderKey::Codex, error),
     };

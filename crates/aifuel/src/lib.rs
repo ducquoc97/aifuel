@@ -1,3 +1,4 @@
+pub mod accounts;
 pub mod admin;
 pub mod auth_cli;
 pub mod connect;

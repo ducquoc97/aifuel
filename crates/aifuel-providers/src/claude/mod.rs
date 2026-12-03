@@ -5,6 +5,7 @@ use crate::usage_helpers::{
 };
 use aifuel_core::{ProviderKey, ProviderUsage, QuotaWindow};
 use serde_json::Value;
+use std::path::Path;
 
 mod agent_run;
 pub(crate) use agent_run::ADAPTER as AGENT_RUN_ADAPTER;
@@ -19,8 +20,12 @@ pub(crate) fn collect(service: &ProviderMonitoring) -> MonitoringFuture<'_> {
 }
 
 async fn collect_live(service: &ProviderMonitoring) -> ProviderUsage {
-    let path = service.home_dir.join(".claude/.credentials.json");
-    let credentials = match read_json(&path) {
+    collect_at(service, &service.home_dir.join(".claude/.credentials.json")).await
+}
+
+/// Collect usage with the credential file at `path` instead of the default login.
+pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> ProviderUsage {
+    let credentials = match read_json(path) {
         Ok(value) => value,
         Err(error) => return ProviderUsage::error(ProviderKey::Claude, error),
     };

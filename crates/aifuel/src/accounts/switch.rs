@@ -1,0 +1,62 @@
+//! Switching the default login to another registered account.
+
+use super::fsutil::write_private;
+use super::spec::Provider;
+use super::store::{Account, Store};
+use std::fs;
+
+pub struct SwitchReport {
+    pub target: Account,
+    /// The registered account that was active before, if any.
+    pub previous: Option<Account>,
+    pub already_active: bool,
+}
+
+/// Make `id` the provider's default login.
+///
+/// The outgoing login is first synced back into its own profile, because the
+/// harness may have refreshed (rotated) its tokens while it was the default;
+/// the profile must hold the latest grant or the account would be locked out.
+pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
+    let _lock = store.lock()?;
+    let target = store.find(provider, id)?;
+    let target_login = store.read_profile(&target)?;
+    let spec = provider.spec();
+    let layout = spec.default_layout(store.home());
+
+    let mut previous = None;
+    if let Ok(current) = spec.read_login(&layout) {
+        previous = store
+            .load()?
+            .accounts
+            .into_iter()
+            .find(|account| account.provider == provider && account.identity == current.identity);
+        if let Some(account) = &previous {
+            store.write_profile(account, &current)?;
+            if account.id == target.id {
+                return Ok(SwitchReport {
+                    target,
+                    previous,
+                    already_active: true,
+                });
+            }
+        }
+    }
+
+    if layout.identity != layout.credentials && layout.identity.exists() {
+        let name = layout
+            .identity
+            .file_name()
+            .map(|name| name.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let bytes = fs::read(&layout.identity)
+            .map_err(|error| format!("could not read {}: {error}", layout.identity.display()))?;
+        write_private(&store.backup_dir().join(format!("{name}.bak")), &bytes)?;
+    }
+    spec.write_login(&layout, &target_login)?;
+    Ok(SwitchReport {
+        target,
+        previous,
+        already_active: false,
+    })
+}
