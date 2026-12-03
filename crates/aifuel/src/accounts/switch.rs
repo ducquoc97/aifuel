@@ -10,6 +10,8 @@ pub struct SwitchReport {
     /// The registered account that was active before, if any.
     pub previous: Option<Account>,
     pub already_active: bool,
+    /// The default login was not a saved profile, so it was saved first.
+    pub saved: Option<Account>,
 }
 
 /// Make `id` the provider's default login.
@@ -25,18 +27,31 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
     let layout = spec.default_layout(store.home());
 
     let mut previous = None;
+    let mut saved = None;
     if let Ok(current) = spec.read_login(&layout) {
         previous =
             store.load()?.accounts.into_iter().find(|account| {
                 account.provider == provider && account.identity == current.identity
             });
-        if let Some(account) = &previous {
+        if previous.is_none() {
+            // Never overwrite a login that exists nowhere else.
+            let (account, _) = store.add_login(provider, &current, None).map_err(|error| {
+                format!(
+                    "could not save the current {} login ({}) before switching: {error}; nothing was changed",
+                    provider.as_str(),
+                    current.label
+                )
+            })?;
+            saved = Some(account.clone());
+            previous = Some(account);
+        } else if let Some(account) = &previous {
             store.write_profile(account, &current)?;
             if account.id == target.id {
                 return Ok(SwitchReport {
                     target,
                     previous,
                     already_active: true,
+                    saved,
                 });
             }
         }
@@ -57,5 +72,6 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
         target,
         previous,
         already_active: false,
+        saved,
     })
 }

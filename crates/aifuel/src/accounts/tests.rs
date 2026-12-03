@@ -82,7 +82,11 @@ fn snapshot_dedupes_by_identity_and_refreshes_tokens() {
 
     write_claude_login(&store, "u2", "dq@other.com", "t3");
     let (second, _) = snapshot_default(&store, Provider::Claude, None).unwrap();
-    assert_eq!(second.id, "dq-2");
+    assert_eq!(second.id, "dq-other");
+
+    write_claude_login(&store, "u3", "dq@other.com", "t4");
+    let (third, _) = snapshot_default(&store, Provider::Claude, None).unwrap();
+    assert_eq!(third.id, "dq-2");
 }
 
 #[test]
@@ -522,4 +526,99 @@ fn copilot_switch_changes_only_the_active_user_and_a_profile_holds_one_user() {
     assert_eq!(config["trustedFolders"], json!(["/work"]));
     assert_eq!(config["copilotTokens"]["https://github.com:bob"], "tok-bob");
     assert_eq!(config["loggedInUsers"].as_array().unwrap().len(), 2);
+}
+
+fn two_providers_sharing_an_id() -> Store {
+    let store = scratch();
+    write_claude_login(&store, "u1", "a@example.com", "a1");
+    snapshot_default(&store, Provider::Claude, Some("work")).unwrap();
+    write_claude_login(&store, "u2", "b@example.com", "b1");
+    snapshot_default(&store, Provider::Claude, Some("mxm")).unwrap();
+    let auth = store.home().join("auth.json");
+    fs::write(&auth, codex_auth("s1", "c@example.com", "acct", "c1")).unwrap();
+    import_file(&store, Provider::Codex, &auth, Some("work")).unwrap();
+    store
+}
+
+#[test]
+fn provider_names_are_forgiving_and_errors_say_what_is_valid() {
+    for alias in ["Claude", "ANTHROPIC", "claude-code"] {
+        assert_eq!(Provider::parse(alias).unwrap(), Provider::Claude);
+    }
+    assert_eq!(Provider::parse("OpenAI").unwrap(), Provider::Codex);
+    let error = Provider::parse("claud").unwrap_err();
+    assert!(error.contains("did you mean \"claude\""), "{error}");
+    assert!(error.contains("claude|codex|copilot"), "{error}");
+}
+
+#[test]
+fn an_id_unique_across_providers_needs_no_provider_but_a_shared_one_lists_choices() {
+    let store = two_providers_sharing_an_id();
+    assert_eq!(
+        store.resolve(None, "mxm").unwrap().provider,
+        Provider::Claude
+    );
+    assert_eq!(store.resolve(None, "MXM").unwrap().id, "mxm");
+
+    let error = store.resolve(None, "work").unwrap_err();
+    assert!(error.contains("claude and codex"), "{error}");
+    assert_eq!(
+        store
+            .resolve(Some(Provider::Codex), "work")
+            .unwrap()
+            .provider,
+        Provider::Codex
+    );
+}
+
+#[test]
+fn unknown_ids_get_suggestions_and_wrong_provider_points_at_the_right_one() {
+    let store = two_providers_sharing_an_id();
+    let error = store.resolve(None, "mxn").unwrap_err();
+    assert!(error.contains("did you mean \"mxm\""), "{error}");
+    assert!(error.contains("registered:"), "{error}");
+    let error = store.resolve(Some(Provider::Codex), "mxm").unwrap_err();
+    assert!(error.contains("is a claude account"), "{error}");
+}
+
+#[test]
+fn rename_moves_the_profile_keeps_the_login_and_refuses_clashes() {
+    let store = two_providers_sharing_an_id();
+    let renamed = store.rename(None, "mxm", "Team-B").unwrap();
+    assert_eq!(renamed.id, "team-b");
+    assert!(!store.profile_dir(Provider::Claude, "mxm").exists());
+    assert!(
+        store
+            .profile_dir(Provider::Claude, "team-b")
+            .join(".credentials.json")
+            .exists()
+    );
+    // Same login keeps being recognized, so a refresh does not add a duplicate.
+    write_claude_login(&store, "u2", "b@example.com", "b2");
+    let (again, outcome) = snapshot_default(&store, Provider::Claude, None).unwrap();
+    assert_eq!(
+        (again.id.as_str(), outcome),
+        ("team-b", AddOutcome::Refreshed)
+    );
+
+    let clash = store
+        .rename(Some(Provider::Claude), "team-b", "work")
+        .unwrap_err();
+    assert!(clash.contains("already in use"), "{clash}");
+    // The same id under another provider is not a clash.
+    assert!(
+        store
+            .rename(Some(Provider::Codex), "work", "team-b")
+            .is_ok()
+    );
+}
+
+#[test]
+fn bare_account_prints_help_with_list_first_instead_of_listing() {
+    let usage: Vec<&str> = super::cli::HELP.lines().take(2).collect();
+    assert_eq!(usage[0], "Usage: aifuel account list [--json]");
+    assert!(usage[1].contains("account current"));
+    assert!(super::cli::HELP.contains("Examples:"));
+    // No store or network access: help works with no HOME or config at all.
+    assert_eq!(super::cli::run(&[]), Ok(0));
 }

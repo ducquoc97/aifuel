@@ -53,6 +53,7 @@ pub async fn switch(body: SwitchBody) -> Result<Value, String> {
         "ok": true,
         "switched": !report.already_active,
         "label": report.target.label,
+        "saved_previous": report.saved.as_ref().map(|account| account.id.clone()),
         "live_reload": spec.live_reload,
         "resume": format!("{} {}", body.provider.as_str(), (spec.resume_args)(None).join(" ")),
     }))

@@ -1,47 +1,93 @@
 //! `aifuel account` commands.
 
 use super::quota::{AccountView, collect_views};
-use super::spec::Provider;
-use super::store::{AddOutcome, Store};
+use super::spec::{PROVIDERS, Provider};
+use super::store::{Active, AddOutcome, Store};
 use super::{auto, ops, run, switch};
 use aifuel_core::QuotaWindow;
 
+const COMMANDS: [&str; 9] = [
+    "list", "current", "add", "import", "switch", "rename", "remove", "run", "auto",
+];
+
 pub fn run(args: &[String]) -> Result<u8, String> {
     let rest = &args[args.len().min(1)..];
-    match args.first().map(String::as_str) {
-        None | Some("--help") | Some("-h") => {
+    let command = match args.first().map(String::as_str) {
+        Some("--help" | "-h" | "help") | None => {
             print_help();
-            Ok(0)
+            return Ok(0);
         }
-        Some("list") => list(rest),
-        Some("add") => add(rest),
-        Some("import") => import(rest),
-        Some("switch") => switch_command(rest),
-        Some("remove") => remove(rest),
-        Some("run") => run::command(rest),
-        Some("auto") => auto::command(rest),
-        Some(unknown) => Err(format!(
-            "unknown account command {unknown:?}; use aifuel account --help"
-        )),
+        Some("ls") => "list",
+        Some("rm" | "delete") => "remove",
+        Some("use") => "switch",
+        Some("mv") => "rename",
+        Some(command) => command,
+    };
+    let own_options = rest.iter().take_while(|arg| *arg != "--");
+    if own_options
+        .into_iter()
+        .any(|arg| arg == "--help" || arg == "-h")
+    {
+        print_help();
+        return Ok(0);
+    }
+    match command {
+        "list" => list(rest),
+        "current" => current(rest),
+        "add" => add(rest),
+        "import" => import(rest),
+        "switch" => switch_command(rest),
+        "rename" => rename(rest),
+        "remove" => remove(rest),
+        "run" => run::command(rest),
+        "auto" => auto::command(rest),
+        unknown => {
+            let hint = super::resolve::closest(unknown, COMMANDS)
+                .map_or(String::new(), |near| format!("; did you mean {near:?}?"));
+            Err(format!(
+                "unknown account command {unknown:?}{hint}\ncommands: {}\nsee `aifuel account --help`",
+                COMMANDS.join(", ")
+            ))
+        }
     }
 }
 
+pub(super) const HELP: &str = "\
+Usage: aifuel account list [--json]
+       aifuel account current [claude|codex|copilot]
+       aifuel account add [claude|codex|copilot] [--id ID] [--login]
+       aifuel account import [claude|codex|copilot] FILE [--id ID]
+       aifuel account switch [claude|codex|copilot] ID|--best
+       aifuel account rename [claude|codex|copilot] OLD NEW
+       aifuel account remove [claude|codex|copilot] ID
+       aifuel account run ID|--auto [--provider claude|codex|copilot] -- COMMAND [ARGS...]
+       aifuel account auto [--threshold N] [--interval 60s] [--once]
+
+Manage several Claude Code, Codex CLI and GitHub Copilot logins.
+list shows every account with its quota and marks the active one;
+current shows only which account is active, instantly and offline.
+The provider is optional wherever the ID is unique across providers, and
+accepts aliases (anthropic, claude-code, openai) in any letter case.
+add snapshots the current default login; --login signs a new one in instead.
+The ID is derived from the email (will.nguyen@x.com -> will-nguyen);
+change it any time with rename.
+switch makes an account the default login. Claude Code picks the new login
+up on its next request; Codex and Copilot need a restart (codex resume --last,
+copilot --continue).
+run keeps the default login untouched and, when the session hits its quota,
+moves to the best other account and resumes the same conversation.
+
+Examples:
+  aifuel account list                  show accounts and quota
+  aifuel account current               which account is active
+  aifuel account add claude            register the current Claude login
+  aifuel account rename quoc work      rename account quoc to work
+  aifuel account switch work           make it the default login
+  aifuel account run work -- claude    run Claude on it without switching
+Aliases: ls = list, rm = remove, use = switch, mv = rename.";
+
 fn print_help() {
-    println!("Usage: aifuel account list [--json]");
-    println!("       aifuel account add PROVIDER [--id ID] [--login]");
-    println!("       aifuel account import PROVIDER FILE [--id ID]");
-    println!("       aifuel account switch PROVIDER ID|--best");
-    println!("       aifuel account run ID|--auto [--provider P] -- COMMAND [ARGS...]");
-    println!("       aifuel account remove PROVIDER ID");
-    println!("       aifuel account auto [--threshold N] [--interval 60s] [--once]");
-    println!();
-    println!("Manage several Claude Code, Codex CLI and GitHub Copilot logins. PROVIDER is claude, codex or copilot.");
-    println!("add snapshots the current default login; --login signs a new one in instead.");
-    println!("switch makes an account the default login. Claude Code picks the new login");
-    println!("up on its next request; Codex and Copilot need a restart (codex resume --last,");
-    println!("copilot --continue).");
-    println!("run keeps the default login untouched and, when the session hits its quota,");
-    println!("moves to the best other account and resumes the same conversation.");
+    println!("{HELP}");
 }
 
 fn list(args: &[String]) -> Result<u8, String> {
@@ -60,29 +106,80 @@ fn list(args: &[String]) -> Result<u8, String> {
         println!("{text}");
         return Ok(0);
     }
-    if views.is_empty() {
+    let states = active_states(&store, None)?;
+    let any_login = states.iter().any(|(_, state)| *state != Active::SignedOut);
+    if views.is_empty() && !any_login {
         println!("No accounts registered. Run `aifuel account add claude`, `codex` or `copilot`.");
         return Ok(0);
     }
-    let mut current = None;
-    for view in &views {
-        if current != Some(view.provider) {
-            current = Some(view.provider);
-            println!("{}", view.provider.spec().name);
+    for (provider, state) in &states {
+        let mine: Vec<&AccountView> = views.iter().filter(|v| v.provider == *provider).collect();
+        if mine.is_empty() && *state == Active::SignedOut {
+            continue;
         }
-        print_view(view);
+        println!(
+            "{}: active = {}",
+            provider.spec().name,
+            describe_active(*provider, state)
+        );
+        for view in mine {
+            print_view(view);
+        }
+    }
+    Ok(0)
+}
+
+/// Every provider's default-login state, skipping none (callers filter).
+fn active_states(store: &Store, only: Option<Provider>) -> Result<Vec<(Provider, Active)>, String> {
+    PROVIDERS
+        .into_iter()
+        .filter(|provider| only.is_none_or(|p| p == *provider))
+        .map(|provider| Ok((provider, store.active_state(provider)?)))
+        .collect()
+}
+
+fn describe_active(provider: Provider, state: &Active) -> String {
+    match state {
+        Active::Saved(account) => format!("{} ({})", account.id, account.label),
+        Active::Unsaved(label) => format!(
+            "{label} (not saved \u{2014} run `aifuel account add {}`)",
+            provider.as_str()
+        ),
+        Active::SignedOut => "none (not signed in)".to_owned(),
+    }
+}
+
+/// Which account each provider is using now; local files only, no network.
+fn current(args: &[String]) -> Result<u8, String> {
+    let only = match args {
+        [] => None,
+        [provider] => Some(Provider::parse(provider)?),
+        _ => return Err("usage: aifuel account current [PROVIDER]".to_owned()),
+    };
+    let store = Store::from_environment()?;
+    let has_accounts = store.load()?.accounts;
+    for (provider, state) in active_states(&store, only)? {
+        let known = has_accounts.iter().any(|a| a.provider == provider);
+        if only.is_some() || known || state != Active::SignedOut {
+            println!(
+                "{}: active = {}",
+                provider.as_str(),
+                describe_active(provider, &state)
+            );
+        }
     }
     Ok(0)
 }
 
 fn print_view(view: &AccountView) {
-    let marker = if view.active { "*" } else { " " };
+    let marker = if view.active { "\u{25cf}" } else { " " };
+    let active = if view.active { "  active" } else { "" };
     let plan = view
         .plan
         .as_deref()
         .map(|plan| format!(" [{plan}]"))
         .unwrap_or_default();
-    println!("  {marker} {}  ({}){plan}", view.label, view.id);
+    println!("  {marker} {}  {}{plan}{active}", view.id, view.label);
     if !view.ok {
         println!(
             "      {}",
@@ -117,16 +214,24 @@ fn countdown(seconds: f64) -> String {
 }
 
 fn add(args: &[String]) -> Result<u8, String> {
-    let (provider, mut id, mut login) = (parse_provider(args.first())?, None, false);
-    let mut index = 1;
+    let (mut provider, mut id, mut login) = (None, None, false);
+    let mut index = 0;
     while index < args.len() {
         match args[index].as_str() {
             "--id" => id = Some(next_value(args, &mut index, "--id")?),
             "--login" => login = true,
-            other => return Err(format!("unknown argument {other:?} for account add")),
+            flag if flag.starts_with('-') => {
+                return Err(format!("unknown argument {flag:?} for account add"));
+            }
+            value if provider.is_none() => provider = Some(Provider::parse(value)?),
+            other => return Err(format!("unexpected argument {other:?} for account add")),
         }
         index += 1;
     }
+    let provider = match provider {
+        Some(provider) => provider,
+        None => prompt_provider()?,
+    };
     let store = Store::from_environment()?;
     let (account, outcome) = if login {
         ops::login_new(&store, provider, id.as_deref())?
@@ -135,6 +240,24 @@ fn add(args: &[String]) -> Result<u8, String> {
     };
     report_added(&account.label, &account.id, provider, &outcome);
     Ok(0)
+}
+
+/// Ask on a terminal; a script gets an error rather than a hang.
+fn prompt_provider() -> Result<Provider, String> {
+    use std::io::{IsTerminal, Write};
+    if !std::io::stdin().is_terminal() {
+        return Err(
+            "account add needs a provider: claude|codex|copilot\nexample: aifuel account add claude"
+                .to_owned(),
+        );
+    }
+    eprint!("Which provider? (claude|codex|copilot): ");
+    let _ = std::io::stderr().flush();
+    let mut line = String::new();
+    std::io::stdin()
+        .read_line(&mut line)
+        .map_err(|error| format!("could not read the provider: {error}"))?;
+    Provider::parse(line.trim())
 }
 
 fn import(args: &[String]) -> Result<u8, String> {
@@ -162,18 +285,69 @@ fn report_added(label: &str, id: &str, provider: Provider, outcome: &AddOutcome)
         AddOutcome::Added => "Added",
         AddOutcome::Refreshed => "Refreshed",
     };
-    println!("{verb} {} account {label} as {id:?}.", provider.as_str());
+    let name = provider.as_str();
+    println!("{verb} {name} account {label}");
+    println!("  id:           {id}");
+    println!("  rename it:    aifuel account rename {name} {id} NEW_ID");
+    println!("  make default: aifuel account switch {name} {id}");
+}
+
+/// Split `[PROVIDER] WORD...` where the provider may be left off.
+fn split_provider<'a>(
+    args: &'a [String],
+    words: usize,
+    usage: &str,
+) -> Result<(Option<Provider>, &'a [String]), String> {
+    if args.len() == words {
+        Ok((None, args))
+    } else if args.len() == words + 1 {
+        Ok((Some(Provider::parse(&args[0])?), &args[1..]))
+    } else {
+        Err(format!("usage: aifuel account {usage}"))
+    }
+}
+
+fn sole_provider(store: &Store) -> Result<Provider, String> {
+    let mut providers: Vec<Provider> = store.load()?.accounts.iter().map(|a| a.provider).collect();
+    providers.sort();
+    providers.dedup();
+    match providers.as_slice() {
+        [only] => Ok(*only),
+        _ => Err("name the provider: aifuel account switch claude|codex|copilot --best".to_owned()),
+    }
 }
 
 fn switch_command(args: &[String]) -> Result<u8, String> {
-    let provider = parse_provider(args.first())?;
+    let (provider, rest) = split_provider(
+        args,
+        1,
+        "switch [PROVIDER] ID|--best\nexample: aifuel account switch mxm",
+    )?;
     let store = Store::from_environment()?;
-    let id = match args.get(1).map(String::as_str) {
-        Some("--best") => auto::best_other(&store, provider)?,
-        Some(id) if !id.starts_with('-') => id.to_owned(),
-        _ => return Err("account switch requires an account id or --best".to_owned()),
+    let (provider, id) = match rest[0].as_str() {
+        "--best" => {
+            let provider = match provider {
+                Some(provider) => provider,
+                None => sole_provider(&store)?,
+            };
+            (provider, auto::best_other(&store, provider)?)
+        }
+        flag if flag.starts_with('-') => {
+            return Err("account switch requires an account id or --best".to_owned());
+        }
+        id => {
+            let account = store.resolve(provider, id)?;
+            (account.provider, account.id)
+        }
     };
+    let before = store.active_state(provider)?;
     let report = switch::switch(&store, provider, &id)?;
+    if let Some(saved) = &report.saved {
+        println!(
+            "Saved the current login as {} ({}) before switching",
+            saved.id, saved.label
+        );
+    }
     if report.already_active {
         println!(
             "{} is already the default {} login.",
@@ -182,8 +356,10 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
         );
     } else {
         println!(
-            "Switched the default {} login to {}.",
+            "Switched the default {} login: {} -> {} ({})",
             provider.as_str(),
+            describe_active(provider, &before),
+            report.target.id,
             report.target.label
         );
     }
@@ -208,17 +384,47 @@ pub(super) fn print_resume_hint(provider: Provider) {
 }
 
 fn remove(args: &[String]) -> Result<u8, String> {
-    let provider = parse_provider(args.first())?;
-    let id = args.get(1).ok_or("account remove requires an account id")?;
+    let (provider, rest) = split_provider(
+        args,
+        1,
+        "remove [PROVIDER] ID\nexample: aifuel account remove mxm",
+    )?;
     let store = Store::from_environment()?;
     let _lock = store.lock()?;
-    let account = store.remove(provider, id)?;
-    println!("Removed {} account {}.", provider.as_str(), account.label);
+    let target = store.resolve(provider, &rest[0])?;
+    let account = store.remove(target.provider, &target.id)?;
+    println!(
+        "Removed {} account {} ({}).",
+        account.provider.as_str(),
+        account.label,
+        account.id
+    );
+    Ok(0)
+}
+
+fn rename(args: &[String]) -> Result<u8, String> {
+    let (provider, rest) = split_provider(
+        args,
+        2,
+        "rename [PROVIDER] OLD NEW\nexample: aifuel account rename quoc work",
+    )?;
+    let store = Store::from_environment()?;
+    let _lock = store.lock()?;
+    let account = store.rename(provider, &rest[0], &rest[1])?;
+    println!(
+        "Renamed {} account {}: {} -> {}",
+        account.provider.as_str(),
+        account.label,
+        rest[0].to_ascii_lowercase(),
+        account.id
+    );
     Ok(0)
 }
 
 pub(super) fn parse_provider(value: Option<&String>) -> Result<Provider, String> {
-    Provider::parse(value.ok_or("a provider (claude, codex or copilot) is required")?)
+    Provider::parse(value.ok_or(
+        "a provider is required: claude|codex|copilot\nexample: aifuel account add claude",
+    )?)
 }
 
 pub(super) fn runtime() -> Result<tokio::runtime::Runtime, String> {

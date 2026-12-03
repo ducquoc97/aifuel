@@ -46,10 +46,18 @@ pub fn command(args: &[String]) -> Result<u8, String> {
     let request = parse(args)?;
     let store = Store::from_environment()?;
     let runtime = runtime()?;
-    let provider = request
-        .provider
-        .or_else(|| provider_of(&request.command))
-        .ok_or("cannot tell the harness from the command; pass --provider claude|codex|copilot")?;
+    let provider = match request.provider.or_else(|| provider_of(&request.command)) {
+        Some(provider) => provider,
+        None => match request.id.as_deref() {
+            Some(id) => store.resolve(None, id)?.provider,
+            None => {
+                return Err(
+                    "cannot tell the harness from the command; pass --provider claude|codex|copilot"
+                        .to_owned(),
+                );
+            }
+        },
+    };
     let current = runtime.block_on(choose(&store, provider, request.id.as_deref()))?;
     let threshold = match request.threshold {
         Some(threshold) => threshold,
@@ -116,7 +124,9 @@ pub(super) fn parse(args: &[String]) -> Result<Request, String> {
 /// The harness named by the command, when it is one we manage.
 fn provider_of(command: &[String]) -> Option<Provider> {
     let program = Path::new(&command[0]).file_name()?.to_str()?;
-    Provider::parse(program).ok()
+    super::spec::PROVIDERS
+        .into_iter()
+        .find(|provider| provider.as_str() == program)
 }
 
 /// The account to start on: the named one, or the best non-default one.

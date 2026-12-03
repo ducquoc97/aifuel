@@ -63,6 +63,15 @@ pub enum AddOutcome {
     Refreshed,
 }
 
+/// What the provider's default login is, relative to the saved accounts.
+#[derive(Debug, PartialEq)]
+pub enum Active {
+    Saved(Account),
+    /// Signed in, but under no saved account; holds the login's label.
+    Unsaved(String),
+    SignedOut,
+}
+
 pub struct Store {
     pub(super) home: PathBuf,
     pub(super) config_dir: PathBuf,
@@ -172,22 +181,13 @@ impl Store {
         }
     }
 
-    fn save(&self, index: &Index) -> Result<(), String> {
+    pub(super) fn save(&self, index: &Index) -> Result<(), String> {
         let bytes = serde_json::to_vec_pretty(index).map_err(|error| error.to_string())?;
         write_private(&self.index_path(), &bytes)
     }
 
     pub fn find(&self, provider: Provider, id: &str) -> Result<Account, String> {
-        self.load()?
-            .accounts
-            .into_iter()
-            .find(|account| account.provider == provider && account.id == id)
-            .ok_or_else(|| {
-                format!(
-                    "no {} account {id:?}; see `aifuel account list`",
-                    provider.as_str()
-                )
-            })
+        self.resolve(Some(provider), id)
     }
 
     /// The registered account matching the provider's current default login,
@@ -202,6 +202,19 @@ impl Store {
             .accounts
             .into_iter()
             .find(|account| account.provider == provider && account.identity == login.identity))
+    }
+
+    pub fn active_state(&self, provider: Provider) -> Result<Active, String> {
+        let spec = provider.spec();
+        let Ok(login) = spec.read_login(&spec.default_layout(&self.home)) else {
+            return Ok(Active::SignedOut);
+        };
+        Ok(self
+            .load()?
+            .accounts
+            .into_iter()
+            .find(|account| account.provider == provider && account.identity == login.identity)
+            .map_or(Active::Unsaved(login.label), Active::Saved))
     }
 
     pub fn read_profile(&self, account: &Account) -> Result<Login, String> {
@@ -275,15 +288,16 @@ impl Store {
     /// Delete the account and its profile directory. Shared items are
     /// symlinks, so the harness's real data is never touched.
     pub fn remove(&self, provider: Provider, id: &str) -> Result<Account, String> {
+        let id = self.find(provider, id)?.id;
         let mut index = self.load()?;
         let position = index
             .accounts
             .iter()
             .position(|account| account.provider == provider && account.id == id)
-            .ok_or_else(|| format!("no {} account {id:?}", provider.as_str()))?;
+            .expect("found account is in the index");
         let account = index.accounts.remove(position);
         self.save(&index)?;
-        let dir = self.profile_dir(provider, id);
+        let dir = self.profile_dir(provider, &id);
         if dir.exists() {
             fs::remove_dir_all(&dir)
                 .map_err(|error| format!("could not remove {}: {error}", dir.display()))?;
@@ -308,23 +322,26 @@ pub fn validate_id(id: &str) -> Result<String, String> {
     }
 }
 
-fn unique_id(index: &Index, provider: Provider, label: &str) -> String {
-    let base: String = label
-        .split('@')
-        .next()
-        .unwrap_or(label)
-        .to_ascii_lowercase()
+fn slug(text: &str, max: usize) -> String {
+    text.to_ascii_lowercase()
         .chars()
         .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
         .collect::<String>()
         .trim_matches('-')
         .chars()
-        .take(24)
-        .collect();
-    let base = if base.is_empty() {
-        "account".to_owned()
-    } else {
-        base
+        .take(max)
+        .collect::<String>()
+        .trim_matches('-')
+        .to_owned()
+}
+
+/// A readable id from the email: the part before `@`, then (on a clash)
+/// `name-company`, then a counter.
+fn unique_id(index: &Index, provider: Provider, label: &str) -> String {
+    let (local, domain) = label.split_once('@').unwrap_or((label, ""));
+    let base = match slug(local, 24) {
+        base if base.is_empty() => "account".to_owned(),
+        base => base,
     };
     let taken = |id: &str| {
         index
@@ -334,6 +351,13 @@ fn unique_id(index: &Index, provider: Provider, label: &str) -> String {
     };
     if !taken(&base) {
         return base;
+    }
+    let company = slug(domain.split('.').next().unwrap_or(""), 15);
+    if !company.is_empty() {
+        let candidate = format!("{}-{company}", slug(&base, 16));
+        if !taken(&candidate) {
+            return candidate;
+        }
     }
     (2..)
         .map(|n| format!("{base}-{n}"))

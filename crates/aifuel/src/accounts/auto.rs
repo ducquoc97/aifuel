@@ -125,6 +125,14 @@ fn tick(
         }
         Decision::Switch(id) => {
             let report = switch::switch(store, provider, &id)?;
+            if let Some(saved) = &report.saved {
+                println!(
+                    "{}: saved the current login as {} ({}) before switching",
+                    provider.as_str(),
+                    saved.id,
+                    saved.label
+                );
+            }
             println!(
                 "{}: switched the default login to {}.",
                 provider.as_str(),
