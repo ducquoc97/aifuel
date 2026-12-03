@@ -6,6 +6,8 @@ import { Switch } from "@/components/ui/switch";
 import { Badge } from "@/components/ui/badge";
 import { Monogram } from "@/components/Monogram";
 import { fmtCountdown, fmtDate } from "@/lib/format";
+import { apiGet } from "@/lib/api";
+import { accountCards, type AccountsResponse } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 
 // Usage page: streams /api/usage/stream line-by-line and paints provider
@@ -54,7 +56,7 @@ const WINDOW_LIMIT = 6;
 const MODEL_PREVIEW = 3;
 const MODEL_PROVIDERS = new Set(["antigravity"]);
 
-function anchorPeriod(windows: QuotaWindow[]) {
+export function anchorPeriod(windows: QuotaWindow[]) {
   return windows
     .slice()
     .sort((a, b) => PERIOD_ORDER.indexOf(a.period) - PERIOD_ORDER.indexOf(b.period))[0]
@@ -134,7 +136,7 @@ function ResetCredits({ rc }: { rc: NonNullable<ProviderResult["reset_credits"]>
   );
 }
 
-function WindowRow({ w, isAnchor }: { w: QuotaWindow; isAnchor: boolean }) {
+export function WindowRow({ w, isAnchor }: { w: QuotaWindow; isAnchor: boolean }) {
   const rem = w.remaining_percent ?? null;
   const used = w.used_percent ?? null;
   const width = rem === null ? 100 : Math.max(2, Math.min(100, rem));
@@ -192,7 +194,7 @@ function WindowRow({ w, isAnchor }: { w: QuotaWindow; isAnchor: boolean }) {
   );
 }
 
-function ProviderCard({ p, rank }: { p: ProviderResult; rank: number }) {
+function ProviderCard({ p, rank, active }: { p: ProviderResult; rank: number; active?: boolean }) {
   const [expanded, setExpanded] = useState(false);
   const urgent = rank === 0;
   const allW = p.windows || [];
@@ -228,6 +230,7 @@ function ProviderCard({ p, rank }: { p: ProviderResult; rank: number }) {
         {p.name}
       </div>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {active && <Badge variant="ok">Active</Badge>}
         {p.plan && <Badge>{p.plan.charAt(0).toUpperCase() + p.plan.slice(1)}</Badge>}
         <Badge variant={p.source === "live" ? "ok" : "err"}>
           {p.source === "live" ? "Live" : "Error"}
@@ -288,6 +291,7 @@ export default function Usage() {
   const [autoRefresh, setAutoRefresh] = useState(
     () => localStorage.getItem("autoRefresh") === "1",
   );
+  const [accounts, setAccounts] = useState<AccountsResponse | null>(null);
   const abortRef = useRef<AbortController | null>(null);
   const expectedRef = useRef<string[] | null>(null);
   expectedRef.current = expected;
@@ -302,6 +306,10 @@ export default function Usage() {
       setExpected(null);
       setStatus({ text: "Loading..." });
     }
+    // Registered accounts are optional; without any, the page is unchanged.
+    apiGet<AccountsResponse>("/api/accounts" + (force ? "?force=1" : ""))
+      .then(setAccounts)
+      .catch(() => setAccounts(null));
     const next = new Map<string, ProviderResult>();
     let discoveryErrors: { provider?: { name?: string; key?: string } | string; detail?: string }[] = [];
     try {
@@ -408,7 +416,7 @@ export default function Usage() {
     return () => setActions(null);
   }, [setActions, status, autoRefresh, loading, load]);
 
-  const arrived = sortProviders([...received.values()]);
+  const arrived = accountCards(sortProviders([...received.values()]), accounts);
   const pending = (expected || []).filter((k) => !received.has(k));
 
   return (
@@ -438,7 +446,7 @@ export default function Usage() {
           </div>
         )}
         {arrived.map((p, i) => (
-          <ProviderCard key={p.key} p={p} rank={i} />
+          <ProviderCard key={p.id} p={p.result} rank={i} active={p.active} />
         ))}
         {pending.map((k) => (
           <SkeletonCard key={k} name={k} />

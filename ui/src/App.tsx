@@ -3,6 +3,7 @@ import { AppShell } from "@/components/AppShell";
 import { useSession } from "@/lib/session";
 import Login from "@/pages/Login";
 import Usage from "@/pages/Usage";
+import Accounts from "@/pages/Accounts";
 import Credentials from "@/pages/Credentials";
 import Connect from "@/pages/gateway/Connect";
 import Providers from "@/pages/gateway/Providers";
@@ -31,6 +32,7 @@ export default function App() {
         }
       >
         <Route path="/" element={<Usage />} />
+        <Route path="/accounts" element={<Accounts />} />
         <Route path="/credentials" element={<Credentials />} />
         <Route path="/gateway" element={<Connect />} />
         <Route path="/gateway/connect" element={<Connect />} />

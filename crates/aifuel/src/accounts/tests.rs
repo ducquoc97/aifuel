@@ -167,6 +167,7 @@ fn run_sets_profile_env_links_shared_items_and_refuses_the_active_account() {
     assert_eq!(link, store.home().join(".codex/sessions"));
     session.finish();
     assert!(!scratch_dir.exists());
+    assert!(store.home().join(".codex/sessions").is_dir());
 }
 
 fn window(remaining: f64, resets_at: f64) -> QuotaWindow {
@@ -248,4 +249,121 @@ fn auto_switches_only_past_threshold_to_a_usable_better_account() {
         decide(&only_worse, Provider::Claude, 90.0),
         Decision::NoBetterAccount
     );
+}
+
+#[test]
+fn codex_identity_includes_sub_so_one_workspace_with_two_users_stays_two_accounts() {
+    let store = scratch();
+    for (name, sub) in [("a", "sub1"), ("b", "sub2")] {
+        let file = store.home().join(format!("auth_{name}.json"));
+        fs::write(
+            &file,
+            codex_auth(sub, &format!("{name}@example.com"), "shared-acct", "t"),
+        )
+        .unwrap();
+        import_file(&store, Provider::Codex, &file, Some(name)).unwrap();
+    }
+    assert_eq!(store.load().unwrap().accounts.len(), 2);
+}
+
+#[test]
+fn account_ids_cannot_escape_the_profile_directory() {
+    let store = scratch();
+    write_claude_login(&store, "u1", "a@example.com", "a1");
+    for bad in ["../x", "a/b", ".hidden", ""] {
+        assert!(
+            snapshot_default(&store, Provider::Claude, Some(bad)).is_err(),
+            "{bad:?}"
+        );
+    }
+}
+
+#[test]
+fn codex_session_discovery_picks_the_newest_rollout_uuid() {
+    let dir = scratch().home().join("codex");
+    let day = dir.join("sessions/2026/01/02");
+    fs::create_dir_all(&day).unwrap();
+    let old = "11111111-1111-1111-1111-111111111111";
+    let new = "22222222-2222-2222-2222-222222222222";
+    fs::write(
+        day.join(format!("rollout-2026-01-02T00-00-00-{old}.jsonl")),
+        "",
+    )
+    .unwrap();
+    std::thread::sleep(Duration::from_millis(20));
+    fs::write(
+        day.join(format!("rollout-2026-01-02T00-00-01-{new}.jsonl")),
+        "",
+    )
+    .unwrap();
+    let find = Provider::Codex.spec().find_session;
+    assert_eq!(find(&dir, std::time::UNIX_EPOCH).as_deref(), Some(new));
+    assert_eq!(
+        find(&dir, std::time::SystemTime::now() + Duration::from_secs(60)),
+        None
+    );
+}
+
+#[test]
+fn supervised_run_syncs_rotated_tokens_back_to_the_owning_profile() {
+    let store = scratch();
+    let write = |name: &str, token: &str| {
+        let file = store.home().join(format!("auth_{name}.json"));
+        fs::write(
+            &file,
+            codex_auth(name, &format!("{name}@example.com"), name, token),
+        )
+        .unwrap();
+        file
+    };
+    import_file(&store, Provider::Codex, &write("p", "p1"), Some("p")).unwrap();
+    import_file(&store, Provider::Codex, &write("q", "q1"), Some("q")).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let account = rt
+        .block_on(choose(&store, Provider::Codex, Some("q")))
+        .unwrap();
+    let session = Session::start(&store, account, 90.0, Duration::from_secs(3600)).unwrap();
+
+    // The harness rotated q's tokens inside its scratch directory.
+    fs::write(
+        store.run_dir(Provider::Codex).join("auth.json"),
+        codex_auth("q", "q@example.com", "q", "q2"),
+    )
+    .unwrap();
+    session.sync_back().unwrap();
+
+    let profile = read(store.profile_dir(Provider::Codex, "q").join("auth.json"));
+    assert_eq!(profile["tokens"]["access_token"], "q2");
+    session.finish();
+}
+
+#[test]
+fn run_arguments_need_one_selector_and_a_command() {
+    let parse =
+        |args: &[&str]| super::run::parse(&args.iter().map(|a| a.to_string()).collect::<Vec<_>>());
+    assert!(parse(&["x", "--", "claude"]).is_ok());
+    assert!(parse(&["--auto", "--", "codex"]).is_ok());
+    assert!(parse(&["x", "claude"]).is_err());
+    assert!(parse(&["--", "claude"]).is_err());
+    assert!(parse(&["x", "--auto", "--", "claude"]).is_err());
+    assert!(parse(&["x", "--"]).is_err());
+}
+
+#[test]
+fn account_listing_never_contains_token_values() {
+    let store = scratch();
+    write_claude_login(&store, "u1", "a@example.com", "SECRET-ACCESS");
+    snapshot_default(&store, Provider::Claude, Some("a")).unwrap();
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let views = rt
+        .block_on(super::quota::collect_views(&store, None, false))
+        .unwrap();
+    let text = serde_json::to_string(&views).unwrap();
+    assert!(!text.contains("SECRET-ACCESS") && !text.contains("r-SECRET"));
 }

@@ -130,6 +130,13 @@ fn cached_usage(key: &(Provider, String), allowed: bool) -> Option<ProviderUsage
     (at.elapsed() < CACHE_TTL).then(|| usage.clone())
 }
 
+/// Drop cached quota after the registry or default login changed.
+pub fn invalidate() {
+    if let Ok(mut cache) = CACHE.lock() {
+        *cache = None;
+    }
+}
+
 fn store_usage(key: (Provider, String), usage: &ProviderUsage) {
     if let Ok(mut cache) = CACHE.lock() {
         cache

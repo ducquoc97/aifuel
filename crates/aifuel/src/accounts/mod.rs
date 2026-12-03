@@ -2,6 +2,7 @@
 //! see each one's quota, switch the default login, or run several side by
 //! side. Separate from Routes/gateway and from `aifuel instance`.
 
+pub mod api;
 mod auto;
 pub mod cli;
 mod fsutil;

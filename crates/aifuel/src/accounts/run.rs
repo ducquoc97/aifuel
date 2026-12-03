@@ -28,7 +28,7 @@ const EXHAUSTED_REMAINING: f64 = 0.5;
 const MAX_RELAUNCHES: u32 = 5;
 const TERMINATE_GRACE: Duration = Duration::from_secs(5);
 
-struct Request {
+pub(super) struct Request {
     id: Option<String>,
     provider: Option<Provider>,
     threshold: Option<f64>,
@@ -60,7 +60,7 @@ pub fn command(args: &[String]) -> Result<u8, String> {
     result
 }
 
-fn parse(args: &[String]) -> Result<Request, String> {
+pub(super) fn parse(args: &[String]) -> Result<Request, String> {
     let split = args
         .iter()
         .position(|arg| arg == "--")
@@ -209,7 +209,7 @@ impl<'a> Session<'a> {
 
     /// Persist the harness's possibly refreshed tokens into the profile of
     /// the account they belong to, so a rotated refresh token is never lost.
-    fn sync_back(&self) -> Result<(), String> {
+    pub(super) fn sync_back(&self) -> Result<(), String> {
         let Ok(login) = self.spec.read_login(&self.spec.profile_layout(&self.dir)) else {
             return Ok(());
         };

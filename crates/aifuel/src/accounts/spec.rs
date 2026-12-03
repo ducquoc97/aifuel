@@ -279,7 +279,7 @@ fn jwt_claims(token: &str) -> Option<Value> {
 }
 
 /// Codex stores each conversation as `sessions/Y/M/D/rollout-<time>-<uuid>.jsonl`.
-fn newest_codex_session(dir: &Path, since: SystemTime) -> Option<String> {
+pub(super) fn newest_codex_session(dir: &Path, since: SystemTime) -> Option<String> {
     let mut newest: Option<(SystemTime, String)> = None;
     let mut pending = vec![dir.join("sessions")];
     while let Some(current) = pending.pop() {
