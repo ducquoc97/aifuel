@@ -109,6 +109,9 @@ fn tick(
     threshold: f64,
 ) -> Result<(), String> {
     let views = runtime.block_on(collect_views(store, Some(provider), false))?;
+    if views.is_empty() {
+        return Ok(());
+    }
     match decide(&views, provider, threshold) {
         Decision::Stay => println!(
             "{}: active account is under {threshold}% used.",
