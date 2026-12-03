@@ -13,8 +13,9 @@ use std::time::{Duration, Instant};
 
 const CACHE_TTL: Duration = Duration::from_secs(60);
 
-static CACHE: Mutex<Option<HashMap<(Provider, String), (Instant, ProviderUsage)>>> =
-    Mutex::new(None);
+type UsageCache = HashMap<(Provider, String), (Instant, ProviderUsage)>;
+
+static CACHE: Mutex<Option<UsageCache>> = Mutex::new(None);
 
 /// What `account list` and `/api/accounts` show. Never carries credentials.
 #[derive(Debug, Clone, Serialize)]
