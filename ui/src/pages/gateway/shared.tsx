@@ -6,7 +6,7 @@ import { toast } from "sonner";
 
 // Shared topbar contract for every page: a Refresh button pinned through
 // the shell's header-actions context.
-export function usePageHeader(onRefresh: () => Promise<unknown> | void) {
+export function usePageHeader(onRefresh: () => Promise<unknown> | void, extra?: ReactNode) {
   const { setActions } = useHeaderActions();
   const [busy, setBusy] = useState(false);
 
@@ -26,13 +26,16 @@ export function usePageHeader(onRefresh: () => Promise<unknown> | void) {
 
   useEffect(() => {
     setActions(
-      <Button onClick={refresh} aria-label="Refresh this page" disabled={busy}>
-        <RefreshCw className={busy ? "animate-spin" : undefined} />
-        Refresh
-      </Button>,
+      <>
+        {extra}
+        <Button onClick={refresh} aria-label="Refresh this page" disabled={busy}>
+          <RefreshCw className={busy ? "animate-spin" : undefined} />
+          Refresh
+        </Button>
+      </>,
     );
     return () => setActions(null);
-  }, [setActions, busy, refresh]);
+  }, [setActions, busy, refresh, extra]);
 }
 
 // navigator.clipboard with a textarea fallback; the button label flips

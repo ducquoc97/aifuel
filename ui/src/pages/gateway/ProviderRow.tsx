@@ -36,13 +36,11 @@ export function ProviderRow({
   busy,
   onSaveKey,
   onRemove,
-  onFetch,
 }: {
   p: ProviderEntry;
   busy: boolean;
   onSaveKey: (key: string) => Promise<boolean>;
   onRemove: () => void;
-  onFetch: () => void;
 }) {
   const [adding, setAdding] = useState(false);
   const [value, setValue] = useState("");
@@ -86,12 +84,6 @@ export function ProviderRow({
         </span>
       );
     }
-  } else {
-    action = (
-      <Button variant="ghost" size="sm" disabled={busy} onClick={onFetch} aria-label={`Fetch models for ${p.name}`}>
-        Fetch models
-      </Button>
-    );
   }
 
   return (

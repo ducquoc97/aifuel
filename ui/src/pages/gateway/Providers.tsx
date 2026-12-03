@@ -1,7 +1,10 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
-import { apiGet, apiPost } from "@/lib/api";
+import { Download } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { apiGet } from "@/lib/api";
+import { refreshCatalog, summarizeRefresh } from "@/lib/models";
 import { cn } from "@/lib/utils";
 import { usePageHeader } from "./shared";
 import { ProviderRow, statusOf, type ProviderEntry } from "./ProviderRow";
@@ -65,6 +68,7 @@ export default function Providers() {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState("");
+  const [fetching, setFetching] = useState(false);
 
   const load = useCallback(async () => {
     try {
@@ -121,7 +125,6 @@ export default function Providers() {
     }
   }, []);
 
-  usePageHeader(load);
   useEffect(() => {
     load();
   }, [load]);
@@ -168,27 +171,31 @@ export default function Providers() {
     }
   };
 
-  // Explicit only: refreshes one integration's model list (never automatic).
-  const fetchModels = async (p: ProviderEntry) => {
-    setBusy(p.id);
+  // Explicit only: re-discovers every configured provider's models (never automatic).
+  const fetchAll = useCallback(async () => {
+    setFetching(true);
     try {
-      const { r, data } = await postJson("/api/gateway/models/refresh", { integration: p.id });
-      if (r.status === 404 || r.status === 405) {
-        toast.error("Fetch models unavailable.");
-        return;
-      }
-      const list = (Array.isArray(data) ? data : (data.results ?? data.integrations ?? [])) as { integration: string; count: number; error?: string }[];
-      const res = list.find((x) => x.integration === p.id) ?? list[0];
-      const err = res?.error ?? (r.ok ? "" : String(data.error || "HTTP " + r.status));
-      if (err) toast.error(`${p.name}: ${err}`);
-      else toast.success(`${p.name}: ${res?.count ?? "?"} models.`);
+      const results = await refreshCatalog();
+      const fn = results.some((r) => r.error) ? toast.error : toast.success;
+      fn(summarizeRefresh(results));
       await load();
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
-      setBusy("");
+      setFetching(false);
     }
-  };
+  }, [load]);
+
+  const fetchButton = useMemo(
+    () => (
+      <Button disabled={fetching} onClick={fetchAll} aria-label="Fetch models for all configured providers">
+        <Download className={fetching ? "animate-pulse" : undefined} />
+        Fetch models
+      </Button>
+    ),
+    [fetching, fetchAll],
+  );
+  usePageHeader(load, fetchButton);
 
   return (
     <section aria-label="Providers">
@@ -225,7 +232,6 @@ export default function Providers() {
                 busy={busy === p.id}
                 onSaveKey={(k) => saveKey(p, k)}
                 onRemove={() => remove(p)}
-                onFetch={() => fetchModels(p)}
               />
             ))}
           </div>
