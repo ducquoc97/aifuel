@@ -1,11 +1,11 @@
 //! The dashboard's view of accounts: JSON in, JSON out, never credentials.
 
-use super::ops;
 use super::quota::{candidates, collect_views, invalidate, pick_best};
 use super::refresh::{redeem_reset, refresh as refresh_account, refresh_all};
 use super::spec::Provider;
 use super::store::Store;
 use super::switch::switch as switch_default;
+use super::{login, ops};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -111,4 +111,22 @@ pub fn add(body: AddBody) -> Result<Value, String> {
     let (account, outcome) = ops::snapshot_default(&store, body.provider, None)?;
     invalidate();
     Ok(json!({ "ok": true, "label": account.label, "outcome": format!("{outcome:?}") }))
+}
+
+/// Start a browser sign-in for a new account; poll it with `login_status`.
+pub fn login_start(body: AddBody) -> Result<Value, String> {
+    let job = login::start(Store::from_environment()?, body.provider)?;
+    Ok(json!({ "job": job }))
+}
+
+pub use login::{cancel as login_cancel, status as login_status};
+
+#[derive(Deserialize)]
+pub struct InputBody {
+    pub text: String,
+}
+
+/// Pass a pasted code to the login command.
+pub fn login_input(job: &str, body: InputBody) -> Result<Value, String> {
+    login::input(job, &body.text)
 }

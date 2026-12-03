@@ -310,6 +310,29 @@ fn handle_request<C>(
         (&Method::Post, "/api/accounts/add") => {
             respond_with_body(request, aifuel::accounts::api::add)
         }
+        // Browser sign-in: a job wrapping the harness's own login command.
+        (&Method::Post, "/api/accounts/login") => {
+            respond_with_body(request, aifuel::accounts::api::login_start)
+        }
+        (method, login) if login.starts_with("/api/accounts/login/") => {
+            let rest = &login["/api/accounts/login/".len()..];
+            match (method, rest.split_once('/')) {
+                (&Method::Get, None) => {
+                    respond_result(request, aifuel::accounts::api::login_status(rest))
+                }
+                (&Method::Delete, None) => {
+                    respond_result(request, aifuel::accounts::api::login_cancel(rest))
+                }
+                (&Method::Post, Some((job, "input"))) => respond_with_body(request, |body| {
+                    aifuel::accounts::api::login_input(job, body)
+                }),
+                _ => {
+                    let mut request = request;
+                    drain_body(&mut request);
+                    respond(request, 404, "not found", "text/plain")
+                }
+            }
+        }
         // The sidebar's Quit button. Answer first, then exit on a short
         // delay so the response reaches the browser before the socket dies.
         (&Method::Post, "/api/shutdown") => {

@@ -7,6 +7,7 @@ mod auto;
 pub mod cli;
 mod copilot;
 mod fsutil;
+mod login;
 mod ops;
 pub mod quota;
 mod refresh;

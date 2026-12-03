@@ -84,7 +84,7 @@ static CLAUDE: Spec = Spec {
     provider: Provider::Claude,
     name: "Claude Code",
     env_var: "CLAUDE_CONFIG_DIR",
-    login_command: &["claude"],
+    login_command: &["claude", "auth", "login"],
     live_reload: true,
     resume_args: |_| vec!["--continue".to_owned()],
     value_options: None,

@@ -73,14 +73,25 @@ pub fn login_new(
                 "{program} exited with {status}; nothing registered"
             ));
         }
-        let login = spec
-            .read_login(&spec.profile_layout(&pending))
-            .map_err(|error| format!("{error}; the login did not complete"))?;
-        let _lock = store.lock()?;
-        store.add_login(provider, &login, id)
+        register_pending(store, provider, &pending, id)
     })();
     let _ = std::fs::remove_dir_all(&pending);
     outcome
+}
+
+/// Register the login a finished harness login flow left in `pending`.
+pub(super) fn register_pending(
+    store: &Store,
+    provider: Provider,
+    pending: &Path,
+    id: Option<&str>,
+) -> Result<(Account, AddOutcome), String> {
+    let spec = provider.spec();
+    let login = spec
+        .read_login(&spec.profile_layout(pending))
+        .map_err(|error| format!("{error}; the login did not complete"))?;
+    let _lock = store.lock()?;
+    store.add_login(provider, &login, id)
 }
 
 /// Symlink the default login's shared items into `profile` where absent, so
