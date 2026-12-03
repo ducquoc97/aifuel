@@ -197,6 +197,53 @@ async fn app_server_reset_credits_from(
 /// returns the raw JSON-RPC response. Receiving any reply means the CLI's own
 /// auth handling ran, including a token refresh persisted to auth.json.
 async fn app_server_rate_limits(program: &str, codex_home: Option<&Path>) -> Option<Value> {
+    app_server_call(program, codex_home, "account/rateLimits/read", None).await
+}
+
+/// Redeems one banked usage-limit reset through the Codex app-server running
+/// under `codex_home`. A reset is consumed on success, so callers must have
+/// confirmed intent. `idempotency_key` makes a retry of the same attempt safe.
+pub async fn redeem_reset_credit(
+    codex_home: &Path,
+    credit_id: Option<&str>,
+    idempotency_key: &str,
+) -> Result<String, String> {
+    redeem_reset_credit_with("codex", codex_home, credit_id, idempotency_key).await
+}
+
+async fn redeem_reset_credit_with(
+    program: &str,
+    codex_home: &Path,
+    credit_id: Option<&str>,
+    idempotency_key: &str,
+) -> Result<String, String> {
+    let params = serde_json::json!({ "creditId": credit_id, "idempotencyKey": idempotency_key });
+    let response = app_server_call(
+        program,
+        Some(codex_home),
+        "account/rateLimitResetCredit/consume",
+        Some(params),
+    )
+    .await
+    .ok_or("Codex did not answer. Check that `codex` is installed and signed in.")?;
+    if let Some(error) = response.get("error").filter(|error| !error.is_null()) {
+        let message = error.get("message").and_then(Value::as_str);
+        return Err(message.unwrap_or("Codex refused the reset").to_owned());
+    }
+    response
+        .get("result")
+        .and_then(|result| result.get("outcome"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+        .ok_or_else(|| "Codex returned no reset outcome".to_owned())
+}
+
+async fn app_server_call(
+    program: &str,
+    codex_home: Option<&Path>,
+    method: &str,
+    params: Option<Value>,
+) -> Option<Value> {
     let deadline = Instant::now() + APP_SERVER_TIMEOUT;
     let mut child = None;
     for candidate in crate::agent_execution::program_candidates(program) {
@@ -224,16 +271,18 @@ async fn app_server_rate_limits(program: &str, codex_home: Option<&Path>) -> Opt
     let mut stdin = child.stdin.take()?;
     let stdout = child.stdout.take()?;
     let mut stdout = BufReader::new(stdout);
-    let result = app_server_rate_limits_io(&mut stdin, &mut stdout, deadline).await;
+    let result = app_server_request_io(&mut stdin, &mut stdout, deadline, method, params).await;
     let _ = timeout(APP_SERVER_SHUTDOWN_TIMEOUT, child.kill()).await;
     let _ = timeout(APP_SERVER_SHUTDOWN_TIMEOUT, child.wait()).await;
     result
 }
 
-async fn app_server_rate_limits_io(
+async fn app_server_request_io(
     stdin: &mut ChildStdin,
     stdout: &mut BufReader<ChildStdout>,
     deadline: Instant,
+    method: &str,
+    params: Option<Value>,
 ) -> Option<Value> {
     send_app_server_message(
         stdin,
@@ -267,15 +316,11 @@ async fn app_server_rate_limits_io(
         deadline,
     )
     .await?;
-    send_app_server_message(
-        stdin,
-        serde_json::json!({
-            "id": 1,
-            "method": "account/rateLimits/read",
-        }),
-        deadline,
-    )
-    .await?;
+    let mut request = serde_json::json!({ "id": 1, "method": method });
+    if let Some(params) = params {
+        request["params"] = params;
+    }
+    send_app_server_message(stdin, request, deadline).await?;
     read_app_server_response(stdout, 1, deadline).await
 }
 
@@ -343,6 +388,7 @@ fn parse_reset_credits_value(value: &Value) -> Option<ResetCredits> {
         .into_iter()
         .flatten()
         .map(|credit| ResetCredit {
+            id: credit.get("id").and_then(value_string),
             reset_type: credit
                 .get("reset_type")
                 .or_else(|| credit.get("resetType"))
@@ -429,5 +475,39 @@ done
         assert_eq!(parsed.credits[0].title.as_deref(), Some("Full reset"));
         assert_eq!(parsed.credits[0].expires_at, Some(1_900_000_000.0));
         fs::remove_file(path).expect("app-server fixture should be removed");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn redeems_one_credit_through_a_fake_app_server_without_touching_codex() {
+        use std::fs;
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir =
+            std::env::temp_dir().join(format!("aifuel-codex-redeem-test-{}", std::process::id()));
+        fs::create_dir_all(&dir).expect("fixture dir should be creatable");
+        let path = dir.join("codex");
+        fs::write(
+            &path,
+            r##"#!/bin/sh
+while IFS= read -r line; do
+  case "$line" in
+    *'"id":0'*) printf '%s\n' '{"id":0,"result":{}}' ;;
+    *'account/rateLimitResetCredit/consume'*'"creditId":"c1"'*'"idempotencyKey":"k1"'*) printf '%s\n' '{"id":1,"result":{"outcome":"reset"}}' ; break ;;
+    *'account/rateLimitResetCredit/consume'*) printf '%s\n' '{"id":1,"error":{"code":-1,"message":"unexpected params"}}' ; break ;;
+  esac
+done
+"##,
+        )
+        .expect("fixture should be writable");
+        fs::set_permissions(&path, fs::Permissions::from_mode(0o755))
+            .expect("fixture should be executable");
+        let program = path.to_str().expect("fixture path is UTF-8");
+
+        let outcome = redeem_reset_credit_with(program, &dir, Some("c1"), "k1").await;
+        assert_eq!(outcome.as_deref(), Ok("reset"));
+        let refused = redeem_reset_credit_with(program, &dir, Some("other"), "k1").await;
+        assert_eq!(refused, Err("unexpected params".to_owned()));
+        fs::remove_dir_all(dir).expect("fixture dir should be removed");
     }
 }

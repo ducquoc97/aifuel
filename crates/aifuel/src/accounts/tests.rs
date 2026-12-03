@@ -206,6 +206,7 @@ fn view(id: &str, active: bool, ok: bool, windows: Vec<QuotaWindow>) -> AccountV
         ok,
         detail: None,
         windows,
+        reset_credits: None,
     }
 }
 

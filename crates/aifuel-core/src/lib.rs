@@ -404,6 +404,7 @@ pub struct ResetCredits {
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct ResetCredit {
+    pub id: Option<String>,
     pub reset_type: Option<String>,
     pub title: Option<String>,
     pub description: Option<String>,

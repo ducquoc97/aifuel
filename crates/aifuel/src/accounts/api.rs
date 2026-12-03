@@ -2,7 +2,7 @@
 
 use super::ops;
 use super::quota::{candidates, collect_views, invalidate, pick_best};
-use super::refresh::refresh as refresh_account;
+use super::refresh::{redeem_reset, refresh as refresh_account, refresh_all};
 use super::spec::Provider;
 use super::store::Store;
 use super::switch::switch as switch_default;
@@ -42,6 +42,34 @@ pub async fn refresh(body: RemoveBody) -> Result<Value, String> {
     let (account, refreshed, retry_after) =
         refresh_account(&store, body.provider, &body.id).await?;
     Ok(json!({ "account": account, "refreshed": refreshed, "retry_after": retry_after }))
+}
+
+/// Re-fetch every account's quota; each keeps its own cooldown.
+pub async fn refresh_every() -> Result<Value, String> {
+    let store = Store::from_environment()?;
+    let (accounts, retry_after) = refresh_all(&store).await?;
+    Ok(json!({ "accounts": accounts, "retry_after": retry_after }))
+}
+
+#[derive(Deserialize)]
+pub struct ResetBody {
+    pub id: String,
+    pub credit_id: Option<String>,
+    pub idempotency_key: String,
+}
+
+/// Spend one banked Codex usage-limit reset on the given account.
+pub async fn use_reset(body: ResetBody) -> Result<Value, String> {
+    let store = Store::from_environment()?;
+    let (account, outcome) = redeem_reset(
+        &store,
+        &body.id,
+        body.credit_id.as_deref(),
+        &body.idempotency_key,
+    )
+    .await?;
+    invalidate();
+    Ok(json!({ "account": account, "outcome": outcome }))
 }
 
 pub async fn switch(body: SwitchBody) -> Result<Value, String> {

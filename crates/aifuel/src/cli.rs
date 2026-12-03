@@ -564,6 +564,7 @@ mod tests {
         provider.reset_credits = Some(ResetCredits {
             available_count: 2,
             credits: vec![ResetCredit {
+                id: None,
                 reset_type: Some("codexRateLimits".to_owned()),
                 title: Some("Full reset".to_owned()),
                 description: Some("Ready to redeem".to_owned()),

@@ -296,6 +296,14 @@ fn handle_request<C>(
         (&Method::Post, "/api/accounts/refresh") => respond_with_body(request, |body| {
             runtime.block_on(aifuel::accounts::api::refresh(body))
         }),
+        (&Method::Post, "/api/accounts/refresh-all") => {
+            respond_with_body(request, |_: serde_json::Value| {
+                runtime.block_on(aifuel::accounts::api::refresh_every())
+            })
+        }
+        (&Method::Post, "/api/accounts/reset") => respond_with_body(request, |body| {
+            runtime.block_on(aifuel::accounts::api::use_reset(body))
+        }),
         (&Method::Post, "/api/accounts/remove") => {
             respond_with_body(request, aifuel::accounts::api::remove)
         }

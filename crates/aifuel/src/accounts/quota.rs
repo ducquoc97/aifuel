@@ -3,7 +3,7 @@
 
 use super::spec::Provider;
 use super::store::{Account, Store};
-use aifuel_core::{ProviderStatus, ProviderUsage, QuotaWindow};
+use aifuel_core::{ProviderStatus, ProviderUsage, QuotaWindow, ResetCredits};
 use aifuel_providers::{CollectionConfig, ProviderMonitoring};
 use serde::Serialize;
 use std::collections::HashMap;
@@ -28,6 +28,8 @@ pub struct AccountView {
     pub ok: bool,
     pub detail: Option<String>,
     pub windows: Vec<QuotaWindow>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reset_credits: Option<ResetCredits>,
 }
 
 impl AccountView {
@@ -120,6 +122,7 @@ pub(super) fn view(account: &Account, active: bool, usage: ProviderUsage) -> Acc
         ok: usage.status == ProviderStatus::Ok,
         detail: usage.detail,
         windows: usage.windows,
+        reset_credits: usage.reset_credits,
     }
 }
 

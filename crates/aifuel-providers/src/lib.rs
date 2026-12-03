@@ -50,6 +50,7 @@ pub use claude_runtime::{ClaudeAdapter, claude_adapter};
 pub use cli_adapter::{
     AdapterDiscovery, CliAdapter, cli_fallback_adapters, integration_summary, quota_summary,
 };
+pub use codex::redeem_reset_credit;
 pub use codex_runtime::{CodexAdapter, codex_adapter};
 pub use credentials::{
     ApiKeyState, CredentialExpiry, CredentialKind, CredentialMetadata, CredentialStore,
