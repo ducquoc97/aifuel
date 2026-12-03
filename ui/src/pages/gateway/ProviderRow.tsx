@@ -81,7 +81,7 @@ export function ProviderRow({
           ) : p.kind === "local" ? (
             <>Start {p.provider}</>
           ) : (
-            <>{cmd ? <>Sign in with <code>{cmd}</code></> : <>Sign in with the {p.provider} CLI</>}</>
+            <>{cmd ? <>Sign in with <code>{cmd}</code></> : <>Sign in<span className="max-sm:hidden"> with the {p.provider} CLI</span></>}</>
           )}
         </span>
       );
@@ -99,11 +99,11 @@ export function ProviderRow({
       <div className="flex min-h-9 items-center gap-3">
         <span aria-label={dotTitle} title={dotTitle} className="size-2 flex-none rounded-full" style={{ background: color }} />
         <Monogram name={p.provider} />
-        <div className="min-w-0 flex-1">
-          <span className="truncate text-[14px] font-medium tracking-[-0.011em]">{p.name}</span>
+        <div className="min-w-0 flex-1 truncate">
+          <span className="text-[14px] font-medium tracking-[-0.011em]">{p.name}</span>
           <span className="ml-2 font-mono text-xs text-ink-48 max-sm:hidden">{p.id}</span>
         </div>
-        <span className="w-20 flex-none text-right text-xs tabular-nums text-ink-48" title="Models this integration exposes to routes">
+        <span className="flex-none text-right max-sm:ml-1 sm:w-20 text-xs tabular-nums text-ink-48" title="Models this integration exposes to routes">
           {p.models} {p.models === 1 ? "model" : "models"}
         </span>
         <div className="flex flex-none items-center justify-end gap-1 sm:w-52">
