@@ -333,20 +333,6 @@ fn handle_request<C>(
                 }
             }
         }
-        // The sidebar's Quit button. Answer first, then exit on a short
-        // delay so the response reaches the browser before the socket dies.
-        (&Method::Post, "/api/shutdown") => {
-            respond(
-                request,
-                200,
-                "{\"ok\":true}",
-                "application/json; charset=utf-8",
-            );
-            thread::spawn(|| {
-                thread::sleep(std::time::Duration::from_millis(120));
-                std::process::exit(0);
-            });
-        }
         _ => {
             let mut request = request;
             drain_body(&mut request);

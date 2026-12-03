@@ -155,5 +155,3 @@ client.chat.completions.create(model="auto", messages=[...])
   bind the proxy-facing interface).
 - `admin.json` and `gateway-keys.json` are written owner-only (0600); keep
   the volume private.
-- The dashboard's **Quit** button posts `/api/shutdown` - it stops the
-  process, so treat sign-in sessions as operator-level.
