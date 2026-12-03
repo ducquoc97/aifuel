@@ -293,6 +293,9 @@ fn handle_request<C>(
         (&Method::Post, "/api/accounts/switch") => respond_with_body(request, |body| {
             runtime.block_on(aifuel::accounts::api::switch(body))
         }),
+        (&Method::Post, "/api/accounts/refresh") => respond_with_body(request, |body| {
+            runtime.block_on(aifuel::accounts::api::refresh(body))
+        }),
         (&Method::Post, "/api/accounts/remove") => {
             respond_with_body(request, aifuel::accounts::api::remove)
         }

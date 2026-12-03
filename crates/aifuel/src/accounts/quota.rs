@@ -110,7 +110,7 @@ pub fn monitoring(store: &Store) -> Result<ProviderMonitoring, String> {
     ProviderMonitoring::new(store.home(), CollectionConfig::from_environment())
 }
 
-fn view(account: &Account, active: bool, usage: ProviderUsage) -> AccountView {
+pub(super) fn view(account: &Account, active: bool, usage: ProviderUsage) -> AccountView {
     AccountView {
         provider: account.provider,
         id: account.id.clone(),
@@ -139,7 +139,7 @@ pub fn invalidate() {
     }
 }
 
-fn store_usage(key: (Provider, String), usage: &ProviderUsage) {
+pub(super) fn store_usage(key: (Provider, String), usage: &ProviderUsage) {
     if let Ok(mut cache) = CACHE.lock() {
         cache
             .get_or_insert_with(HashMap::new)

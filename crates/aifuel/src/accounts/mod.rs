@@ -9,6 +9,7 @@ mod copilot;
 mod fsutil;
 mod ops;
 pub mod quota;
+mod refresh;
 mod resolve;
 mod run;
 mod spec;

@@ -2,6 +2,7 @@
 
 use super::ops;
 use super::quota::{candidates, collect_views, invalidate, pick_best};
+use super::refresh::refresh as refresh_account;
 use super::spec::Provider;
 use super::store::Store;
 use super::switch::switch as switch_default;
@@ -32,6 +33,15 @@ pub async fn list(force: bool) -> Result<Value, String> {
     let store = Store::from_environment()?;
     let accounts = collect_views(&store, None, !force).await?;
     Ok(json!({ "accounts": accounts }))
+}
+
+/// Re-fetch one account's quota, bypassing the cache but not the cooldown.
+/// `retry_after` is the seconds until the next live fetch is allowed.
+pub async fn refresh(body: RemoveBody) -> Result<Value, String> {
+    let store = Store::from_environment()?;
+    let (account, refreshed, retry_after) =
+        refresh_account(&store, body.provider, &body.id).await?;
+    Ok(json!({ "account": account, "refreshed": refreshed, "retry_after": retry_after }))
 }
 
 pub async fn switch(body: SwitchBody) -> Result<Value, String> {
