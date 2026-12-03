@@ -19,15 +19,7 @@ export interface ProviderEntry {
   models: number;
 }
 
-const SIGN_IN: Record<string, string> = {
-  claude: "claude",
-  codex: "codex login",
-  copilot: "copilot login",
-  devin: "devin auth login",
-  cursor: "cursor-agent login",
-  opencode: "opencode auth login",
-  antigravity: "antigravity",
-};
+const SIGN_IN: Record<string, string> = { claude: "claude", codex: "codex login" };
 
 // Dot semantics: green = credential or sign-in found locally (configured, not
 // proven working); gray = absent; amber = could not be checked.
@@ -89,7 +81,7 @@ export function ProviderRow({
           ) : p.kind === "local" ? (
             <>Start {p.provider}</>
           ) : (
-            <>Sign in with <code>{cmd ?? `${p.provider} login`}</code></>
+            <>{cmd ? <>Sign in with <code>{cmd}</code></> : <>Sign in with the {p.provider} CLI</>}</>
           )}
         </span>
       );
@@ -111,10 +103,10 @@ export function ProviderRow({
           <span className="truncate text-[14px] font-medium tracking-[-0.011em]">{p.name}</span>
           <span className="ml-2 font-mono text-xs text-ink-48 max-sm:hidden">{p.id}</span>
         </div>
-        <span className="flex-none text-xs tabular-nums text-ink-48" title="Models this integration exposes to routes">
+        <span className="w-20 flex-none text-right text-xs tabular-nums text-ink-48" title="Models this integration exposes to routes">
           {p.models} {p.models === 1 ? "model" : "models"}
         </span>
-        <div className="flex flex-none items-center gap-1">
+        <div className="flex flex-none items-center justify-end gap-1 sm:w-52">
           {action}
           {items.length > 0 ? <RowMenu label={`Actions for ${p.name}`} items={items} /> : <span className="size-8 max-sm:hidden" />}
         </div>
