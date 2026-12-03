@@ -3,7 +3,6 @@ import { toast } from "sonner";
 import { ChevronDown, Plus } from "lucide-react";
 import { apiGet, apiPut } from "@/lib/api";
 import { useModels } from "@/lib/models";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Monogram } from "@/components/Monogram";
@@ -154,7 +153,7 @@ export default function Routes() {
             </button>
           ))}
         </div>
-        <Button onClick={() => openCreate(!createOpen)}>
+        <Button variant={createOpen ? "ghost" : "default"} onClick={() => openCreate(!createOpen)}>
           <Plus className="size-3.5" />
           {combo ? "Add combo" : "Add alias"}
         </Button>
@@ -230,9 +229,9 @@ export default function Routes() {
                     <ChevronDown className={cn("size-4 flex-none text-ink-ter transition-transform", !isOpen && "-rotate-90")} />
                     <span className="font-mono text-[13px] font-semibold text-ink">{name}</span>
                     {shadowed && (
-                      <Badge variant="warn" title="An alias of the same name wins at resolve time">
+                      <span className="text-xs text-ink-48" title="An alias of the same name wins at resolve time">
                         shadowed
-                      </Badge>
+                      </span>
                     )}
                     <Monogram name={steps[0]} size="inline" />
                     <span className="min-w-0 truncate font-mono text-xs text-ink-48">

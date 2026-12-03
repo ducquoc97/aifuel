@@ -72,7 +72,9 @@ export function ProviderRow({
 
   let action: React.ReactNode = null;
   if (status !== "ready") {
-    if (p.acceptsKey) {
+    if (p.acceptsKey && adding) {
+      action = null;
+    } else if (p.acceptsKey) {
       action = (
         <Button size="sm" onClick={() => setAdding(true)} aria-label={`Add key for ${p.name}`}>
           Add key
