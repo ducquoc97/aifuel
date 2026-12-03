@@ -1,13 +1,13 @@
 //! `aifuel account` commands.
 
 use super::quota::{AccountView, collect_views};
-use super::spec::Provider;
-use super::store::{AddOutcome, Store};
+use super::spec::{PROVIDERS, Provider};
+use super::store::{Active, AddOutcome, Store};
 use super::{auto, ops, run, switch};
 use aifuel_core::QuotaWindow;
 
-const COMMANDS: [&str; 8] = [
-    "list", "add", "import", "switch", "rename", "remove", "run", "auto",
+const COMMANDS: [&str; 9] = [
+    "list", "current", "add", "import", "switch", "rename", "remove", "run", "auto",
 ];
 
 pub fn run(args: &[String]) -> Result<u8, String> {
@@ -33,6 +33,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     }
     match command {
         "list" => list(rest),
+        "current" => current(rest),
         "add" => add(rest),
         "import" => import(rest),
         "switch" => switch_command(rest),
@@ -53,6 +54,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
 
 pub(super) const HELP: &str = "\
 Usage: aifuel account list [--json]
+       aifuel account current [claude|codex|copilot]
        aifuel account add [claude|codex|copilot] [--id ID] [--login]
        aifuel account import [claude|codex|copilot] FILE [--id ID]
        aifuel account switch [claude|codex|copilot] ID|--best
@@ -62,7 +64,8 @@ Usage: aifuel account list [--json]
        aifuel account auto [--threshold N] [--interval 60s] [--once]
 
 Manage several Claude Code, Codex CLI and GitHub Copilot logins.
-list shows every account with its quota.
+list shows every account with its quota and marks the active one;
+current shows only which account is active, instantly and offline.
 The provider is optional wherever the ID is unique across providers, and
 accepts aliases (anthropic, claude-code, openai) in any letter case.
 add snapshots the current default login; --login signs a new one in instead.
@@ -76,6 +79,7 @@ moves to the best other account and resumes the same conversation.
 
 Examples:
   aifuel account list                  show accounts and quota
+  aifuel account current               which account is active
   aifuel account add claude            register the current Claude login
   aifuel account rename quoc work      rename account quoc to work
   aifuel account switch work           make it the default login
@@ -102,29 +106,80 @@ fn list(args: &[String]) -> Result<u8, String> {
         println!("{text}");
         return Ok(0);
     }
-    if views.is_empty() {
+    let states = active_states(&store, None)?;
+    let any_login = states.iter().any(|(_, state)| *state != Active::SignedOut);
+    if views.is_empty() && !any_login {
         println!("No accounts registered. Run `aifuel account add claude`, `codex` or `copilot`.");
         return Ok(0);
     }
-    let mut current = None;
-    for view in &views {
-        if current != Some(view.provider) {
-            current = Some(view.provider);
-            println!("{}", view.provider.spec().name);
+    for (provider, state) in &states {
+        let mine: Vec<&AccountView> = views.iter().filter(|v| v.provider == *provider).collect();
+        if mine.is_empty() && *state == Active::SignedOut {
+            continue;
         }
-        print_view(view);
+        println!(
+            "{}: active = {}",
+            provider.spec().name,
+            describe_active(*provider, state)
+        );
+        for view in mine {
+            print_view(view);
+        }
+    }
+    Ok(0)
+}
+
+/// Every provider's default-login state, skipping none (callers filter).
+fn active_states(store: &Store, only: Option<Provider>) -> Result<Vec<(Provider, Active)>, String> {
+    PROVIDERS
+        .into_iter()
+        .filter(|provider| only.is_none_or(|p| p == *provider))
+        .map(|provider| Ok((provider, store.active_state(provider)?)))
+        .collect()
+}
+
+fn describe_active(provider: Provider, state: &Active) -> String {
+    match state {
+        Active::Saved(account) => format!("{} ({})", account.id, account.label),
+        Active::Unsaved(label) => format!(
+            "{label} (not saved \u{2014} run `aifuel account add {}`)",
+            provider.as_str()
+        ),
+        Active::SignedOut => "none (not signed in)".to_owned(),
+    }
+}
+
+/// Which account each provider is using now; local files only, no network.
+fn current(args: &[String]) -> Result<u8, String> {
+    let only = match args {
+        [] => None,
+        [provider] => Some(Provider::parse(provider)?),
+        _ => return Err("usage: aifuel account current [PROVIDER]".to_owned()),
+    };
+    let store = Store::from_environment()?;
+    let has_accounts = store.load()?.accounts;
+    for (provider, state) in active_states(&store, only)? {
+        let known = has_accounts.iter().any(|a| a.provider == provider);
+        if only.is_some() || known || state != Active::SignedOut {
+            println!(
+                "{}: active = {}",
+                provider.as_str(),
+                describe_active(provider, &state)
+            );
+        }
     }
     Ok(0)
 }
 
 fn print_view(view: &AccountView) {
-    let marker = if view.active { "*" } else { " " };
+    let marker = if view.active { "\u{25cf}" } else { " " };
+    let active = if view.active { "  active" } else { "" };
     let plan = view
         .plan
         .as_deref()
         .map(|plan| format!(" [{plan}]"))
         .unwrap_or_default();
-    println!("  {marker} {}  ({}){plan}", view.label, view.id);
+    println!("  {marker} {}  {}{plan}{active}", view.id, view.label);
     if !view.ok {
         println!(
             "      {}",
@@ -285,6 +340,7 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
             (account.provider, account.id)
         }
     };
+    let before = store.active_state(provider)?;
     let report = switch::switch(&store, provider, &id)?;
     if report.already_active {
         println!(
@@ -294,8 +350,10 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
         );
     } else {
         println!(
-            "Switched the default {} login to {}.",
+            "Switched the default {} login: {} -> {} ({})",
             provider.as_str(),
+            describe_active(provider, &before),
+            report.target.id,
             report.target.label
         );
     }

@@ -63,6 +63,15 @@ pub enum AddOutcome {
     Refreshed,
 }
 
+/// What the provider's default login is, relative to the saved accounts.
+#[derive(Debug, PartialEq)]
+pub enum Active {
+    Saved(Account),
+    /// Signed in, but under no saved account; holds the login's label.
+    Unsaved(String),
+    SignedOut,
+}
+
 pub struct Store {
     pub(super) home: PathBuf,
     pub(super) config_dir: PathBuf,
@@ -193,6 +202,19 @@ impl Store {
             .accounts
             .into_iter()
             .find(|account| account.provider == provider && account.identity == login.identity))
+    }
+
+    pub fn active_state(&self, provider: Provider) -> Result<Active, String> {
+        let spec = provider.spec();
+        let Ok(login) = spec.read_login(&spec.default_layout(&self.home)) else {
+            return Ok(Active::SignedOut);
+        };
+        Ok(self
+            .load()?
+            .accounts
+            .into_iter()
+            .find(|account| account.provider == provider && account.identity == login.identity)
+            .map_or(Active::Unsaved(login.label), Active::Saved))
     }
 
     pub fn read_profile(&self, account: &Account) -> Result<Login, String> {
