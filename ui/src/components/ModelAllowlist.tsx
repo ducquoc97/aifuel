@@ -1,7 +1,7 @@
 import { X } from "lucide-react";
 import { SelectorCombobox, type PickPatch } from "@/components/SelectorCombobox";
 import { useModels } from "@/lib/models";
-import { cn } from "@/lib/utils";
+import { Segmented } from "@/components/ui/segmented";
 
 // Which models a key may call. `null` = every model (the API omits the
 // field); a list = only those exact names. Two radio choices first, and the
@@ -38,26 +38,14 @@ export function ModelAllowlist({
 
   return (
     <div className="flex flex-col gap-2">
-      <div role="radiogroup" aria-label={`Model access for ${name}`} className="inline-flex w-fit gap-0.5 rounded-lg bg-fill-3 p-0.5">
-        {CHOICES.map((c) => {
-          const on = (c.id === "all") === (value === null);
-          return (
-            <button
-              key={c.id}
-              type="button"
-              role="radio"
-              aria-checked={on}
-              onClick={() => !on && onChange(c.id === "all" ? null : [])}
-              className={cn(
-                "h-7 w-[116px] cursor-pointer rounded-md text-[12.5px] font-medium transition-colors",
-                on ? "bg-canvas text-ink shadow-[var(--shadow-card)]" : "text-ink-48 hover:text-ink",
-              )}
-            >
-              {c.label}
-            </button>
-          );
-        })}
-      </div>
+      <Segmented
+        role="radio"
+        label={`Model access for ${name}`}
+        options={CHOICES}
+        value={value === null ? "all" : "some"}
+        onChange={(id) => onChange(id === "all" ? null : [])}
+        segmentClass="w-[116px]"
+      />
       {value !== null && (
         <div className="flex flex-wrap items-center gap-1.5">
           {list.map((m) => (

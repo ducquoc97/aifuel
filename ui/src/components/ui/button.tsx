@@ -7,8 +7,8 @@ const buttonVariants = cva(
   {
     variants: {
       variant: {
-        // envi pill: accent text on a hairline fill.
-        default: "text-accent bg-fill-4 hover:bg-ink/[0.06]",
+        // Quiet outline: the one default button style on every page.
+        default: "border-[0.5px] border-line bg-transparent text-ink hover:bg-ink/[0.06]",
         primary: "text-on-accent bg-accent hover:bg-accent-hover",
         ghost: "text-ink-48 bg-transparent hover:bg-ink/[0.06] hover:text-ink",
         danger: "text-err bg-err-tint hover:bg-err/15",
@@ -16,7 +16,7 @@ const buttonVariants = cva(
       size: {
         default: "h-8 px-3.5",
         sm: "h-7 px-3 text-xs",
-        icon: "size-7 rounded-lg p-0",
+        icon: "size-8 rounded-lg p-0",
       },
     },
     defaultVariants: { variant: "default", size: "default" },

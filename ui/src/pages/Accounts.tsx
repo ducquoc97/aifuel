@@ -81,9 +81,8 @@ function PrivacyToggle() {
   const Icon = hidden ? EyeOff : Eye;
   return (
     <Button
-      variant="ghost"
       size="icon"
-      className="size-9 border-[0.5px] border-line text-ink"
+      className="size-8"
       onClick={toggle}
       aria-pressed={hidden}
       aria-label={hidden ? "Show emails and account ids" : "Hide emails and account ids"}
