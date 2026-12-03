@@ -215,11 +215,25 @@ impl Provider {
         }
     }
 
+    /// Case-insensitive; also accepts the vendor and product names people
+    /// reach for (anthropic, claude-code, openai, github-copilot, ...).
     pub fn parse(value: &str) -> Result<Self, String> {
+        let key = value.trim().to_ascii_lowercase();
+        let by_alias = match key.as_str() {
+            "anthropic" | "claude-code" | "claudecode" => Some(Self::Claude),
+            "openai" | "chatgpt" | "codex-cli" => Some(Self::Codex),
+            "github" | "github-copilot" | "gh-copilot" => Some(Self::Copilot),
+            _ => None,
+        };
         PROVIDERS
             .into_iter()
-            .find(|provider| provider.as_str() == value)
-            .ok_or_else(|| format!("unknown provider {value:?}; use claude, codex or copilot"))
+            .find(|provider| provider.as_str() == key)
+            .or(by_alias)
+            .ok_or_else(|| {
+                let hint = super::resolve::closest(&key, PROVIDERS.map(Self::as_str))
+                    .map_or(String::new(), |near| format!("; did you mean {near:?}?"));
+                format!("unknown provider {value:?}{hint}\nvalid providers: claude|codex|copilot")
+            })
     }
 }
 
