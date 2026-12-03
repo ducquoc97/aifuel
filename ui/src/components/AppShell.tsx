@@ -236,29 +236,31 @@ export function AppShell() {
           collapsed ? "lg:ml-16" : "lg:ml-[232px]",
         )}
       >
-        <header className="sticky top-0 z-30 flex min-h-[61px] items-center gap-3.5 border-b border-line bg-canvas/85 px-6 backdrop-blur-md backdrop-saturate-150 max-lg:px-4">
-          <button
-            className="hidden size-10 items-center justify-center rounded-lg text-ink-48 hover:bg-ink/[0.06] max-lg:inline-flex"
-            aria-label="Open navigation"
-            onClick={() => setDrawer(true)}
-          >
-            <Menu className="size-[18px]" />
-          </button>
-          <div className="flex min-w-0 items-center gap-3">
-            <pageMeta.icon className="size-[17px] flex-none text-ink-48 max-sm:hidden" />
-            <h1 className="m-0 truncate text-[14.5px] font-bold leading-[1.3] tracking-[-0.01em]">
-              {pageMeta.title}
-            </h1>
-            {pageMeta.help && <InfoTip label={`About ${pageMeta.title}`}>{pageMeta.help}</InfoTip>}
-          </div>
-          <div className="ml-auto flex flex-none items-center gap-2.5">
-            <GlobalSearch pages={pages} />
-            {actions}
+        <header className="sticky top-0 z-30 border-b border-line bg-canvas/85 px-6 backdrop-blur-md backdrop-saturate-150 max-lg:px-4">
+          <div className="mx-auto flex min-h-[61px] w-full max-w-[960px] items-center gap-3.5">
+            <button
+              className="hidden size-10 items-center justify-center rounded-lg text-ink-48 hover:bg-ink/[0.06] max-lg:inline-flex"
+              aria-label="Open navigation"
+              onClick={() => setDrawer(true)}
+            >
+              <Menu className="size-[18px]" />
+            </button>
+            <div className="flex min-w-0 items-center gap-3">
+              <pageMeta.icon className="size-[17px] flex-none text-ink-48 max-sm:hidden" />
+              <h1 className="m-0 truncate text-[14.5px] font-bold leading-[1.3] tracking-[-0.01em]">
+                {pageMeta.title}
+              </h1>
+              {pageMeta.help && <InfoTip label={`About ${pageMeta.title}`}>{pageMeta.help}</InfoTip>}
+            </div>
+            <div className="ml-auto flex flex-none items-center gap-2.5">
+              <GlobalSearch pages={pages} />
+              {actions}
+            </div>
           </div>
         </header>
 
         <main className="content-plain flex-1 p-6 max-lg:p-4">
-          <div className="mx-auto max-w-[1160px]">
+          <div className="mx-auto max-w-[960px]">
             <HeaderActionsCtx.Provider value={{ setActions }}>
               <Outlet />
             </HeaderActionsCtx.Provider>
