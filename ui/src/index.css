@@ -83,14 +83,14 @@
 /* ---- envi/GlossVi light tokens ---- */
 :root {
   color-scheme: light;
-  --accent: #0066cc;
-  --accent-hover: #00519f;
-  --accent-tint: rgba(0, 102, 204, 0.09);
-  --focus: #0071e3;
+  --accent: #1d1d1f;
+  --accent-hover: #000000;
+  --accent-tint: rgba(0, 0, 0, 0.06);
+  --focus: rgba(29, 29, 31, 0.55);
   --ink: #1d1d1f;
   --ink-80: #3a3a3c;
   --ink-48: #6b6b70;
-  --ink-ter: rgba(29, 29, 31, 0.40);
+  --ink-ter: rgba(29, 29, 31, 0.64);
   --ink-qua: rgba(29, 29, 31, 0.26);
   --canvas: #ffffff;
   --parchment: #f5f5f7;
@@ -121,18 +121,18 @@
   --grid-line: rgba(29, 29, 31, 0.035);
 }
 
-/* ---- dark tokens (mavos .dark palette: bg 20/25/31, accent 73 176 255) ---- */
+/* ---- dark tokens (mavos .dark palette: bg 20/25/31, neutral accent) ---- */
 :root.dark {
   color-scheme: dark;
-  --accent: #49b0ff;
-  --accent-hover: #7cc6ff;
-  --accent-tint: rgba(73, 176, 255, 0.14);
-  --focus: #49b0ff;
-  --on-accent: #06121c;
+  --accent: #ededed;
+  --accent-hover: #ffffff;
+  --accent-tint: rgba(255, 255, 255, 0.08);
+  --focus: rgba(255, 255, 255, 0.6);
+  --on-accent: #141414;
   --ink: rgba(255, 255, 255, 0.9);
   --ink-80: rgba(255, 255, 255, 0.78);
   --ink-48: rgba(255, 255, 255, 0.58);
-  --ink-ter: rgba(255, 255, 255, 0.46);
+  --ink-ter: rgba(255, 255, 255, 0.54);
   --ink-qua: rgba(255, 255, 255, 0.28);
   --canvas: #1f1f1f;
   --parchment: #191919;
@@ -329,3 +329,11 @@ button, input, select, textarea { font: inherit }
 @media (prefers-reduced-motion: reduce) {
   .skel { animation: none }
 }
+
+/* Flash for the element a search result navigated to. */
+@keyframes search-hit {
+  0%, 60% { box-shadow: 0 0 0 3px var(--focus); }
+  100% { box-shadow: 0 0 0 3px transparent; }
+}
+.search-hit { animation: search-hit 1.8s ease-out; border-radius: var(--r-surface); }
+@media (prefers-reduced-motion: reduce) { .search-hit { animation-duration: 0.01s; } }

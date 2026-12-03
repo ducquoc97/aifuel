@@ -31,7 +31,7 @@ export default function Login() {
         navigate(from && from !== "/login" ? from : "/", { replace: true });
         return;
       }
-      let message = "sign-in failed";
+      let message = "Sign-in failed";
       try {
         const body = await r.json();
         if (body && body.error) message = body.error;
@@ -40,7 +40,7 @@ export default function Login() {
       }
       setError(message);
     } catch {
-      setError("could not reach the server");
+      setError("Server unreachable");
     } finally {
       setBusy(false);
     }
@@ -55,11 +55,10 @@ export default function Login() {
           </span>
           aifuel
         </div>
-        <h1 className="mt-4 mb-1 text-[17px] font-semibold">Sign in</h1>
-        <p className="mb-5 text-ink-48">This aifuel dashboard requires the admin password.</p>
+        <h1 className="mt-4 mb-5 text-[17px] font-semibold">Sign in</h1>
         <form onSubmit={submit}>
           <label htmlFor="password" className="mb-1.5 block font-medium">
-            Admin password
+            Password
           </label>
           <input
             id="password"
@@ -76,7 +75,7 @@ export default function Login() {
             disabled={busy}
             className="mt-4 w-full rounded-lg bg-accent px-3 py-2.5 font-medium text-on-accent hover:bg-accent-hover disabled:opacity-55"
           >
-            Sign in
+            {busy ? "Signing in…" : "Sign in"}
           </button>
           {error && (
             <div role="alert" className="mt-3.5 rounded-lg bg-err-tint px-3 py-2 text-err">
@@ -84,7 +83,7 @@ export default function Login() {
             </div>
           )}
         </form>
-        <p className="mt-4 text-center text-xs text-ink-48">aifuel v{VERSION}</p>
+        <p className="mt-4 text-center text-xs text-ink-48">v{VERSION}</p>
       </div>
     </main>
   );

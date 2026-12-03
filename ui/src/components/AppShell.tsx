@@ -3,7 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useRef,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -18,13 +18,14 @@ import {
   ScrollText,
   KeyRound,
   Users,
-  Search,
   ChevronLeft,
   Menu,
   Power,
   LogOut,
   type LucideIcon,
 } from "lucide-react";
+import { GlobalSearch } from "@/components/GlobalSearch";
+import { InfoTip } from "@/components/InfoTip";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -41,25 +42,32 @@ interface NavItem {
   group: "top" | "gateway" | "manage";
   title: string;
   desc: string;
+  help?: string;
 }
 
 export const NAV: NavItem[] = [
   { to: "/", nav: "usage", label: "Usage", icon: Gauge, group: "top",
-    title: "Usage", desc: "Remaining quota across your AI coding providers, soonest reset first." },
+    title: "Usage", desc: "Quota left per provider" },
   { to: "/gateway", nav: "connect", label: "Connect", icon: Webhook, group: "gateway",
-    title: "Connect", desc: "Point OpenAI- or Anthropic-compatible clients at this gateway." },
+    title: "Connect", desc: "Client setup and endpoints",
+    help: "Requests run as read-only Agent Runs against your local integrations. Serves chat/completions, completions, embeddings, responses, decisions, audio and models." },
   { to: "/gateway/providers", nav: "providers", label: "Providers", icon: Network, group: "gateway",
-    title: "Providers", desc: "Executable integrations the gateway can route requests to." },
+    title: "Providers", desc: "Integrations the gateway can use",
+    help: "A green dot means a credential or sign-in exists locally. It does not prove a live request works." },
   { to: "/gateway/routes", nav: "routes", label: "Routes", icon: RouteIcon, group: "gateway",
-    title: "Routes", desc: "Named aliases and failover combos stored in gateway.json." },
+    title: "Routes", desc: "Aliases and failover chains",
+    help: "Stored in gateway.json and applied to new requests immediately. Dynamic: ordered failover chain. Alias: one name rewritten to one selector. If both exist for a name, the alias wins." },
   { to: "/gateway/keys", nav: "keys", label: "API Keys", icon: Key, group: "gateway",
-    title: "API Keys", desc: "Gateway keys that authenticate clients, with model allowlists." },
+    title: "API Keys", desc: "Client keys and model access",
+    help: "Clients send Authorization: Bearer aifuel-gw-... An empty model allowlist permits every model." },
   { to: "/gateway/logs", nav: "logs", label: "Logs", icon: ScrollText, group: "gateway",
-    title: "Request Log", desc: "Latest gateway requests, newest first." },
+    title: "Request Log", desc: "Recent gateway requests" },
   { to: "/accounts", nav: "accounts", label: "Accounts", icon: Users, group: "manage",
-    title: "Accounts", desc: "Claude Code, Codex and Copilot CLI logins: quota per account, switch the default login." },
+    title: "Accounts", desc: "Claude Code, Codex and Copilot logins",
+    help: "Switching rewrites the default login. Claude Code picks it up on its next request; Codex and Copilot need a restart (codex resume --last, copilot --continue). To run another account side by side: aifuel account run ID -- claude." },
   { to: "/credentials", nav: "credentials", label: "Credentials", icon: KeyRound, group: "manage",
-    title: "Credentials", desc: "Store API keys or session credentials for integrations." },
+    title: "Credentials", desc: "API keys and sessions",
+    help: "Same store as aifuel auth set-key and set-session. Saved locally and never displayed." },
 ];
 
 const GROUPS: { key: NavItem["group"]; label?: string }[] = [
@@ -84,9 +92,7 @@ export function AppShell() {
     () => localStorage.getItem(COLLAPSED_KEY) === "1",
   );
   const [drawer, setDrawer] = useState(false);
-  const [query, setQuery] = useState("");
   const [actions, setActions] = useState<ReactNode>(null);
-  const searchRef = useRef<HTMLInputElement>(null);
 
   const pageMeta =
     NAV.find((n) => n.to === location.pathname) ||
@@ -100,16 +106,8 @@ export function AppShell() {
     });
   };
 
-  // "/" focuses the nav filter, OmniRoute-style.
   useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      const tag = (document.activeElement?.tagName || "").toLowerCase();
-      if (e.key === "/" && !/^(input|textarea|select)$/.test(tag)) {
-        e.preventDefault();
-        searchRef.current?.focus();
-      }
-      if (e.key === "Escape") setDrawer(false);
-    };
+    const onKey = (e: KeyboardEvent) => e.key === "Escape" && setDrawer(false);
     document.addEventListener("keydown", onKey);
     return () => document.removeEventListener("keydown", onKey);
   }, []);
@@ -117,9 +115,9 @@ export function AppShell() {
   useEffect(() => setDrawer(false), [location.pathname]);
   useEffect(() => setActions(null), [location.pathname]);
 
-  const q = query.trim().toLowerCase();
-  const visible = NAV.filter(
-    (n) => !q || n.label.toLowerCase().includes(q),
+  const pages = useMemo(
+    () => NAV.map((n) => ({ id: `page:${n.to}`, kind: "Pages" as const, label: n.label, hint: n.desc, to: n.to })),
+    [],
   );
 
   const quit = async () => {
@@ -182,26 +180,9 @@ export function AppShell() {
           </div>
         )}
 
-        {!collapsed && (
-          <div className="mx-3 mt-1 mb-3 flex items-center gap-1.5 rounded-lg border-[0.5px] border-line bg-ink/[0.04] px-2.5 py-1.5">
-            <Search className="size-3.5 text-ink-ter" />
-            <input
-              ref={searchRef}
-              type="search"
-              placeholder="Search"
-              aria-label="Filter navigation"
-              autoComplete="off"
-              value={query}
-              onChange={(e) => setQuery(e.target.value)}
-              className="w-full min-w-0 appearance-none border-none bg-transparent text-[12.5px] tracking-[-0.004em] text-ink outline-none placeholder:text-ink-ter [&::-webkit-search-cancel-button]:hidden"
-            />
-            <kbd className="rounded border-[0.5px] border-line px-1.5 text-[11px] leading-5 text-ink-ter">/</kbd>
-          </div>
-        )}
-
         <nav className="flex-1 overflow-y-auto px-2 pb-2">
           {GROUPS.map(({ key, label }) => {
-            const items = visible.filter((n) => n.group === key);
+            const items = NAV.filter((n) => n.group === key);
             if (!items.length) return null;
             return (
               <div key={key}>
@@ -273,26 +254,25 @@ export function AppShell() {
       >
         <header className="sticky top-0 z-30 flex min-h-[61px] items-center gap-3.5 border-b border-line bg-canvas/85 px-6 backdrop-blur-md backdrop-saturate-150 max-lg:px-4">
           <button
-            className="hidden size-7 items-center justify-center rounded-lg text-ink-48 hover:bg-ink/[0.06] max-lg:inline-flex"
+            className="hidden size-10 items-center justify-center rounded-lg text-ink-48 hover:bg-ink/[0.06] max-lg:inline-flex"
             aria-label="Open navigation"
             onClick={() => setDrawer(true)}
           >
-            <Menu className="size-4" />
+            <Menu className="size-[18px]" />
           </button>
           <div className="flex min-w-0 items-center gap-3">
-            <span className="flex size-[30px] flex-none items-center justify-center rounded-lg bg-accent-tint">
+            <span className="flex size-[30px] flex-none items-center justify-center rounded-lg bg-accent-tint max-sm:hidden">
               <pageMeta.icon className="size-[17px] text-accent" />
             </span>
-            <div className="min-w-0">
-              <h1 className="m-0 truncate text-[14.5px] font-bold leading-[1.3] tracking-[-0.01em]">
-                {pageMeta.title}
-              </h1>
-              <p className="m-0 max-w-[58vw] truncate text-xs text-ink-48 tracking-[-0.004em] max-sm:hidden">
-                {pageMeta.desc}
-              </p>
-            </div>
+            <h1 className="m-0 truncate text-[14.5px] font-bold leading-[1.3] tracking-[-0.01em]">
+              {pageMeta.title}
+            </h1>
+            {pageMeta.help && <InfoTip label={`About ${pageMeta.title}`}>{pageMeta.help}</InfoTip>}
           </div>
-          <div className="ml-auto flex flex-none items-center gap-2.5">{actions}</div>
+          <div className="ml-auto flex flex-none items-center gap-2.5">
+            <GlobalSearch pages={pages} />
+            {actions}
+          </div>
         </header>
 
         <main className="content-grid flex-1 p-6 max-lg:p-4">

@@ -13,7 +13,7 @@ const PROVIDER_HUE: Record<string, string> = {
   nvidia: "#5c8f00", huggingface: "#c47c07", cerebras: "#7c3aed",
   deepinfra: "#0e8a5f", moonshot: "#8a5d00", siliconflow: "#0e7490",
   zai: "#b02348", cursor: "#1d1d1f", devin: "#0066cc",
-  opencode: "#0e7490", auto: "#0066cc", typesafe: "#0e7490",
+  opencode: "#0e7490", auto: "#1d1d1f", typesafe: "#0e7490",
 };
 
 // A selector's provider part: "groq:api-key/llama" -> "groq",

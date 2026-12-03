@@ -1,4 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Search } from "lucide-react";
+import { Input } from "@/components/ui/input";
 import { apiGet } from "@/lib/api";
 import { fmtTime, relTime } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
@@ -42,6 +44,7 @@ export default function Logs() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
   const [error, setError] = useState("");
   const [limit, setLimit] = useState(200);
+  const [filter, setFilter] = useState("");
   const limitRef = useRef(limit);
   limitRef.current = limit;
 
@@ -51,11 +54,19 @@ export default function Logs() {
       setEntries(data.entries || []);
       setError("");
     } catch (e) {
-      setError(`Request log failed: ${(e as Error).message}`);
+      setError(`Could not load log: ${(e as Error).message}`);
     }
   }, []);
 
   usePageHeader(load);
+  const shown = useMemo(() => {
+    const terms = filter.toLowerCase().split(/\s+/).filter(Boolean);
+    if (!terms.length) return entries;
+    return entries.filter((e) => {
+      const hay = `${e.model ?? ""} ${e.integration ?? ""} ${e.status ?? ""} ${e.stream ? "stream" : ""} ${logErrorText(e)}`.toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
+  }, [entries, filter]);
   useEffect(() => {
     load();
     const t = setInterval(() => {
@@ -66,19 +77,30 @@ export default function Logs() {
 
   return (
     <section aria-label="Request Log">
-      <p className="m-0 max-w-[66ch] text-[13px] leading-[1.45] tracking-[-0.006em] text-ink-48">
-        Latest gateway requests, newest first. Auto-refreshes every 10 seconds while this page is open.
-      </p>
-      <div className="mt-3.5">
+      <div className="flex flex-wrap items-center gap-2.5">
+        <div className="relative">
+          <Search className="pointer-events-none absolute left-2.5 top-1/2 size-3.5 -translate-y-1/2 text-ink-48" />
+          <Input
+            type="search"
+            aria-label="Filter requests"
+            placeholder="Filter model, status, error"
+            autoComplete="off"
+            className="w-[260px] pl-8 max-sm:w-full"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          />
+        </div>
         <label className="inline-flex items-center gap-1.5 text-[12.5px] font-medium text-ink">
-          Show
+          Rows
           <Select value={limit} onChange={(e) => { setLimit(Number(e.target.value)); setTimeout(load, 0); }} aria-label="Log entries to show">
             <option value={50}>50</option>
             <option value={200}>200</option>
             <option value={500}>500</option>
           </Select>
-          entries
         </label>
+        <span className="ml-auto text-xs tabular-nums text-ink-48">
+          {filter.trim() ? `${shown.length} of ${entries.length}` : entries.length}
+        </span>
       </div>
       <Card className="mt-3.5 overflow-x-auto px-[18px] pb-2.5 pt-1.5">
         <Table>
@@ -94,14 +116,14 @@ export default function Logs() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {entries.length === 0 && (
+            {shown.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} className="py-5 text-center text-ink-ter">
-                  No requests logged yet.
+                <TableCell colSpan={7} className="py-5 text-center text-ink-48">
+                  {entries.length ? "No matches." : "No requests yet."}
                 </TableCell>
               </TableRow>
             )}
-            {entries.map((e, i) => {
+            {shown.map((e, i) => {
               const errTxt = logErrorText(e);
               return (
                 <TableRow key={i}>

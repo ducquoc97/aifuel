@@ -44,13 +44,14 @@ export default function Keys() {
       setError("");
     } catch (e) {
       setKeys([]);
-      setError(`Keys failed to load: ${(e as Error).message}`);
+      setError(`Could not load keys: ${(e as Error).message}`);
     }
   }, []);
 
-  usePageHeader(async () => {
+  const refreshAll = useCallback(async () => {
     await Promise.allSettled([load(), refreshModels(true)]);
-  });
+  }, [load, refreshModels]);
+  usePageHeader(refreshAll);
   useEffect(() => {
     load();
     refreshModels();
@@ -108,18 +109,11 @@ export default function Keys() {
 
   return (
     <section aria-label="API Keys">
-      <p className="m-0 max-w-[66ch] text-[13px] leading-[1.45] tracking-[-0.006em] text-ink-48">
-        Gateway keys authenticate clients as{" "}
-        <code className="rounded-[5px] bg-ink/[0.04] px-1.5 py-px text-xs">Authorization: Bearer aifuel-gw-…</code>.
-        Leave the model allowlist empty to permit every model.
-      </p>
-
       {newKey !== null && (
-        <div role="status" className="mt-3.5 flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
+        <div role="status" className="mb-3.5 flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
           <div className="min-w-0">
-            <div className="text-[13px] font-semibold">Copy this key now - it will not be shown again.</div>
+            <div className="text-[13px] font-semibold">Copy this key now. It is shown once.</div>
             <div className="mt-1 select-all break-all font-mono text-xs text-ink">{newKey}</div>
-            <div className="mt-1 text-xs text-ink-48">Only the key prefix appears in this dashboard afterwards.</div>
           </div>
           <div className="flex gap-2">
             <CopyButton text={newKey} />
@@ -128,13 +122,13 @@ export default function Keys() {
         </div>
       )}
 
-      <form className="mt-3.5 flex flex-col gap-2" onSubmit={create}>
+      <form className="flex flex-col gap-2" onSubmit={create}>
         <div className="flex flex-wrap items-center gap-2">
           <Input
             name="name"
             maxLength={80}
             required
-            placeholder="Key name - e.g. my app"
+            placeholder="Key name"
             aria-label="Key name"
             className="w-[220px]"
             value={newName}
@@ -147,16 +141,14 @@ export default function Keys() {
           onChange={setNewModels}
           listId="gw-model-list"
           suggestions={modelIds}
-          placeholder="Model allowlist (optional) - type a selector, Enter to add"
+          placeholder="Allowed models (empty = all)"
           aria-label="Model allowlist, optional"
         />
-        <p className="mt-1 text-xs leading-[1.4] text-ink-ter">
-          Add model selectors the key may call - <code className="rounded bg-ink/[0.04] px-1">auto</code>,{" "}
-          <code className="rounded bg-ink/[0.04] px-1">codex</code>,{" "}
-          <code className="rounded bg-ink/[0.04] px-1">groq:api-key/llama-3.3-70b</code>. Empty permits every model.
-        </p>
       </form>
 
+      {keys.length === 0 ? (
+        <Card className="mt-3.5 px-[18px] py-5 text-center text-ink-ter">No keys yet.</Card>
+      ) : (
       <Card className="mt-3.5 overflow-x-auto px-[18px] pb-2.5 pt-1.5">
         <Table>
           <TableHeader>
@@ -171,15 +163,8 @@ export default function Keys() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {keys.length === 0 && (
-              <TableRow>
-                <TableCell colSpan={7} className="py-5 text-center text-ink-ter">
-                  No gateway keys yet - create one above.
-                </TableCell>
-              </TableRow>
-            )}
             {keys.map((k) => (
-              <TableRow key={k.id} className={cn(k.revoked && "[&_td:not(:nth-last-child(-n+2))]:opacity-50")}>
+              <TableRow key={k.id} data-search-id={`key:${k.id}`} className={cn(k.revoked && "[&_td:not(:nth-last-child(-n+2))]:opacity-50")}>
                 <TableCell className="font-medium text-ink">{k.name}</TableCell>
                 <TableCell className="font-mono text-xs" title={k.id}>{k.prefix}</TableCell>
                 <TableCell>
@@ -189,7 +174,7 @@ export default function Keys() {
                       onChange={setEditModels}
                       listId="gw-model-list"
                       suggestions={modelIds}
-                      placeholder="Type a selector, Enter to add"
+                      placeholder="Allowed models"
                       autoFocus
                     />
                   ) : k.models && k.models.length ? (
@@ -199,12 +184,12 @@ export default function Keys() {
                       </span>
                     ))
                   ) : (
-                    <span className="text-ink-ter">all models</span>
+                    <span className="text-ink-48">all models</span>
                   )}
                 </TableCell>
                 <TableCell>{fmtDate(k.created_at)}</TableCell>
                 <TableCell>
-                  {k.last_used_at ? fmtDate(k.last_used_at) : <span className="text-ink-ter">never</span>}
+                  {k.last_used_at ? fmtDate(k.last_used_at) : <span className="text-ink-48">never</span>}
                 </TableCell>
                 <TableCell>
                   {k.revoked ? <Badge variant="err">revoked</Badge> : <Badge variant="ok">active</Badge>}
@@ -220,7 +205,7 @@ export default function Keys() {
                   ) : (
                     <>
                       <Button size="sm" onClick={() => { setEditing(k.id); setEditModels(k.models || []); }}>
-                        Edit models
+                        Edit
                       </Button>{" "}
                       <Button size="sm" variant="danger" onClick={() => revoke(k)}>
                         Revoke
@@ -233,6 +218,7 @@ export default function Keys() {
           </TableBody>
         </Table>
       </Card>
+      )}
       <Msg>{error && <span className="text-err">{error}</span>}</Msg>
     </section>
   );

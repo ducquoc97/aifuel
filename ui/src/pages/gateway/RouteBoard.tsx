@@ -513,10 +513,10 @@ export default function RouteBoard({
           </div>
         </div>
       </div>
-      <p className="mx-0.5 mt-1.5 text-xs leading-[1.4] text-ink-ter">
+      <p className="mx-0.5 mt-1.5 text-xs leading-[1.4] text-ink-48">
         {kind === "combo"
-          ? "Drag steps to reorder, × removes a step, the dashed node appends a fallback."
-          : "Click the target node to edit the selector this alias rewrites to."}
+          ? "Drag to reorder. Dashed node adds a fallback."
+          : "Click the target to edit."}
       </p>
     </div>
   );

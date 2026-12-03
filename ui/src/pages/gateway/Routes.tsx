@@ -59,13 +59,14 @@ export default function Routes() {
       setError("");
     } catch (e) {
       setTable({ aliases: {}, combos: {} });
-      setError(`Routes failed to load: ${(e as Error).message}`);
+      setError(`Could not load routes: ${(e as Error).message}`);
     }
   }, []);
 
-  usePageHeader(async () => {
+  const refreshAll = useCallback(async () => {
     await Promise.allSettled([load(), refreshModels(true)]);
-  });
+  }, [load, refreshModels]);
+  usePageHeader(refreshAll);
   useEffect(() => {
     load();
     refreshModels();
@@ -89,14 +90,14 @@ export default function Routes() {
         ? {
             kind: "combo" as const,
             addLabel: "Add combo",
-            namePh: "Route name - e.g. heavy",
-            hint: "Each row is one failover step - pick integration, model, effort. The chain runs top to bottom and falls through on failure.",
+            namePh: "Name, e.g. heavy",
+            hint: "Tried top to bottom.",
           }
         : {
             kind: "alias" as const,
             addLabel: "Add alias",
-            namePh: "Alias name - e.g. cheap",
-            hint: 'Pick the selector this alias rewrites to, or choose "custom selector…" to type one by hand.',
+            namePh: "Name, e.g. cheap",
+            hint: "Pick the target selector.",
           },
     [tab],
   );
@@ -146,8 +147,8 @@ export default function Routes() {
     if (!name || !selectors.length) {
       setError(
         combo
-          ? "Name and at least one step are required - fill a picker row to add one."
-          : "Name and a target selector are required.",
+          ? "Add a name and at least one step."
+          : "Add a name and a target.",
       );
       return;
     }
@@ -157,7 +158,7 @@ export default function Routes() {
         if (combo) t.combos[name] = selectors;
         else t.aliases[name] = selectors[0];
       });
-      toast.success(`Added ${combo ? "combo" : "alias"} ${name}.`);
+      toast.success(`Added ${name}.`);
       setCreateOpen(false);
       setExpanded({ kind: combo ? "combo" : "alias", name });
       load();
@@ -173,14 +174,7 @@ export default function Routes() {
 
   return (
     <section aria-label="Routes">
-      <p className="m-0 max-w-[66ch] text-[13px] leading-[1.45] tracking-[-0.006em] text-ink-48">
-        Named routes stored in <code className="rounded-[5px] bg-ink/[0.04] px-1.5 py-px text-xs">gateway.json</code>.
-        A <b className="text-ink">dynamic</b> route is an ordered failover chain; an <b className="text-ink">alias</b>{" "}
-        rewrites a model name to one fixed selector. When a name exists as both, the alias wins. Expand a
-        route to edit its graph. Changes apply to new requests immediately.
-      </p>
-
-      <div className="mt-3.5 flex flex-wrap items-center justify-between gap-2.5">
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
         <div role="tablist" aria-label="Route kinds" className="inline-flex gap-0.5 rounded-full bg-ink/[0.04] p-[3px]">
           {(["combos", "aliases"] as const).map((t) => (
             <button
@@ -205,12 +199,6 @@ export default function Routes() {
           {spec.addLabel}
         </Button>
       </div>
-      <p className="mx-0 mt-2.5 text-xs leading-[1.45] tracking-[-0.004em] text-ink-ter">
-        <b className="font-semibold text-ink-48">Dynamic</b> when one name should survive a provider outage or
-        quota limit - steps are tried in order. <b className="font-semibold text-ink-48">Alias</b> for a stable
-        short name that rewrites to one fixed selector.
-      </p>
-
       {createOpen && (
         <form className="mt-3.5 flex flex-col items-stretch gap-2" onSubmit={create}>
           <div className="flex flex-wrap items-center gap-2">
@@ -267,16 +255,16 @@ export default function Routes() {
               ))}
             </div>
           )}
-          <p className="mx-0.5 mt-1 text-xs leading-[1.4] text-ink-ter">{spec.hint}</p>
+          <p className="mx-0.5 mt-1 text-xs text-ink-48">{spec.hint}</p>
         </form>
       )}
 
-      <div className="mt-3 rounded-[11px] border-[0.5px] border-line bg-canvas px-3.5 shadow-[var(--shadow-card)]">
+      <div className="mt-3.5 rounded-[11px] border-[0.5px] border-line bg-canvas px-3.5 shadow-[var(--shadow-card)]">
         {names.length === 0 ? (
           <div className="flex flex-wrap items-center justify-center gap-3 px-3 py-6 text-[12.5px] text-ink-ter">
             {tab === "combos"
-              ? "No dynamic routes yet - chain providers for failover."
-              : "No aliases yet - give a selector a short name."}
+              ? "No dynamic routes yet."
+              : "No aliases yet."}
             <Button type="button" onClick={() => openCreate(true)}>
               <Plus className="size-3.5" />
               {spec.addLabel}
@@ -289,7 +277,7 @@ export default function Routes() {
             const preview = combo ? table.combos[name].join(" → ") : `→ ${table.aliases[name]}`;
             const isOpen = expanded?.name === name && expanded.kind === (combo ? "combo" : "alias");
             return (
-              <div key={name} className="border-b-[0.5px] border-hairline last:border-b-0">
+              <div key={name} data-search-id={`route:${combo ? "combo" : "alias"}:${name}`} className="border-b-[0.5px] border-hairline last:border-b-0">
                 <button
                   type="button"
                   role="listitem"
@@ -303,13 +291,12 @@ export default function Routes() {
                   <span className="font-mono text-[12.5px] font-semibold text-ink group-hover:text-accent">
                     {name}
                   </span>
-                  <Badge variant={combo ? "ok" : "accent"}>{spec.kind}</Badge>
-                  {shadowed && (
+                                    {shadowed && (
                     <Badge variant="warn" title="An alias of the same name wins at resolve time">
                       shadowed
                     </Badge>
                   )}
-                  <span className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-[11px] text-ink-ter">
+                  <span className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-[11px] text-ink-48">
                     {preview}
                   </span>
                   <ChevronDown

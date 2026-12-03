@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { RefreshCw, BarChart3 } from "lucide-react";
 import { useHeaderActions } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Monogram } from "@/components/Monogram";
 import { fmtCountdown, fmtDate } from "@/lib/format";
 import { apiGet } from "@/lib/api";
-import { accountCards, type AccountsResponse } from "@/lib/accounts";
+import { accountCards, type AccountsResponse, type Card } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 
 // Usage page: streams /api/usage/stream line-by-line and paints provider
@@ -118,18 +118,16 @@ function familyPreview(models: QuotaWindow[], cap: number) {
 function ResetCredits({ rc }: { rc: NonNullable<ProviderResult["reset_credits"]> }) {
   const available = Number(rc?.available_count);
   if (!Number.isInteger(available) || available < 0) return null;
-  const noun = available === 1 ? "usage limit reset" : "usage limit resets";
   const credits = (rc.credits || []).filter((c) => c && typeof c === "object");
   return (
-    <section aria-label="Codex usage limit resets" className="mt-2.5 rounded-lg bg-accent-tint px-3 py-2.5">
-      <div className="text-[12.5px] font-semibold tracking-[-0.004em] text-accent">Redeem usage limit reset</div>
-      <div className="mt-1 text-[12.5px] leading-[1.4] tracking-[-0.004em] text-ink-48">
-        You have <b>{available} {noun}</b> available.
+    <section aria-label="Codex usage limit resets" className="mt-2.5 rounded-lg bg-accent-tint px-3 py-2">
+      <div className="text-[12.5px] font-semibold tracking-[-0.004em] text-ink">
+        {available} limit {available === 1 ? "reset" : "resets"} available
       </div>
       {credits.map((c, i) => (
-        <div key={i} className="mt-1.5 flex justify-between gap-2 text-xs text-ink-48 tabular-nums">
-          <span>{c.title || c.reset_type || "Usage limit reset"}</span>
-          {c.expires_at ? <span className="text-ink-ter">Expires {fmtDate(c.expires_at)}</span> : null}
+        <div key={i} className="mt-1 flex justify-between gap-2 text-xs text-ink-48 tabular-nums">
+          <span>{c.title || c.reset_type || "Reset"}</span>
+          {c.expires_at ? <span>Expires {fmtDate(c.expires_at)}</span> : null}
         </div>
       ))}
     </section>
@@ -138,14 +136,15 @@ function ResetCredits({ rc }: { rc: NonNullable<ProviderResult["reset_credits"]>
 
 export function WindowRow({ w, isAnchor }: { w: QuotaWindow; isAnchor: boolean }) {
   const rem = w.remaining_percent ?? null;
-  const used = w.used_percent ?? null;
   const width = rem === null ? 100 : Math.max(2, Math.min(100, rem));
   const col = barColor(rem);
+  const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
+  const showPeriod = w.period !== "unknown" && norm(w.label) !== norm(PERIOD_LABEL[w.period] || w.period);
   const [countdown, setCountdown] = useState("");
   useEffect(() => {
     const update = () => {
       const r = w.resets_at;
-      setCountdown(r ? "renews in " + fmtCountdown(r - Date.now() / 1000) : "no reset clock");
+      setCountdown(r ? "resets in " + fmtCountdown(r - Date.now() / 1000) : "no reset time");
     };
     update();
     const t = setInterval(update, 1000);
@@ -157,14 +156,16 @@ export function WindowRow({ w, isAnchor }: { w: QuotaWindow; isAnchor: boolean }
       <div className="flex items-baseline justify-between gap-2">
         <span className="flex min-w-0 items-center gap-1.5 text-[13px] font-medium tracking-[-0.006em] text-ink">
           <span className="truncate">{w.label}</span>
-          <span
-            className={cn(
-              "flex-none rounded-full bg-ink/[0.04] px-[7px] py-0.5 text-[11px] font-medium tracking-[0.004em] text-ink-ter",
-              isAnchor && "bg-accent-tint text-accent",
-            )}
-          >
-            {PERIOD_LABEL[w.period] || w.period}
-          </span>
+          {showPeriod && (
+            <span
+              className={cn(
+                "flex-none rounded-full bg-ink/[0.04] px-[7px] py-0.5 text-[11px] font-medium tracking-[0.004em] text-ink-48",
+                isAnchor && "bg-accent-tint text-accent",
+              )}
+            >
+              {PERIOD_LABEL[w.period] || w.period}
+            </span>
+          )}
         </span>
         <span className="flex-none text-[13px] font-semibold tabular-nums" style={{ color: col }}>
           {rem === null ? "n/a" : `${rem.toFixed(0)}% left`}
@@ -185,18 +186,16 @@ export function WindowRow({ w, isAnchor }: { w: QuotaWindow; isAnchor: boolean }
       </div>
       <div className="mt-[7px] flex justify-between gap-2 text-[11.5px] text-ink-ter tabular-nums">
         <span className="text-ink-48">{countdown}</span>
-        <span>
-          {used !== null && rem !== null ? `${used.toFixed(0)}% used · ` : ""}
-          {fmtDate(w.resets_at)}
-        </span>
+        <span>{fmtDate(w.resets_at)}</span>
       </div>
     </div>
   );
 }
 
-function ProviderCard({ p, rank, active }: { p: ProviderResult; rank: number; active?: boolean }) {
+function ProviderCard({ p, rank, active, flipKey }: { p: ProviderResult; rank: number | null; active?: boolean; flipKey: string }) {
   const [expanded, setExpanded] = useState(false);
   const urgent = rank === 0;
+  const ranked = rank !== null;
   const allW = p.windows || [];
   const isModels = MODEL_PROVIDERS.has(p.key);
   const noun = isModels ? "models" : "windows";
@@ -209,6 +208,7 @@ function ProviderCard({ p, rank, active }: { p: ProviderResult; rank: number; ac
   return (
     <div
       role="listitem"
+      data-flip={flipKey}
       className={cn(
         "relative overflow-hidden rounded-[18px] border-[0.5px] border-line bg-canvas px-5 py-4.5 shadow-[var(--shadow-card)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-hover)]",
       )}
@@ -216,20 +216,16 @@ function ProviderCard({ p, rank, active }: { p: ProviderResult; rank: number; ac
       {urgent && (
         <div className="absolute inset-x-0 top-0 h-0.5 bg-gradient-to-r from-warn to-transparent" />
       )}
-      <div
-        aria-label={urgent ? "resets soonest" : `#${rank + 1}`}
-        className={cn(
-          "absolute right-3.5 top-3.5 rounded-full px-2 py-[3px] text-[11px] font-semibold tracking-[0.004em] tabular-nums",
-          urgent ? "bg-warn-tint text-warn" : "bg-ink/[0.06] text-ink-ter",
-        )}
-      >
-        {urgent ? "resets soonest" : `#${rank + 1}`}
-      </div>
-      <div className="flex items-center gap-2.5 pr-[72px] text-[15px] font-semibold tracking-[-0.011em]">
+      <div className="flex items-center gap-2.5 text-[15px] font-semibold tracking-[-0.011em]">
         <Monogram name={p.key} />
         {p.name}
       </div>
       <div className="mt-2.5 flex flex-wrap gap-1.5">
+        {ranked && (
+          <Badge variant={urgent ? "warn" : "default"} aria-label={urgent ? "resets soonest" : `rank ${rank + 1}`} className="tabular-nums">
+            {urgent ? "Resets soonest" : `#${rank + 1}`}
+          </Badge>
+        )}
         {active && <Badge variant="ok">Active</Badge>}
         {p.plan && <Badge>{p.plan.charAt(0).toUpperCase() + p.plan.slice(1)}</Badge>}
         <Badge variant={p.source === "live" ? "ok" : "err"}>
@@ -292,6 +288,10 @@ export default function Usage() {
     () => localStorage.getItem("autoRefresh") === "1",
   );
   const [accounts, setAccounts] = useState<AccountsResponse | null>(null);
+  const [accountsSettled, setAccountsSettled] = useState(false);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const lockedOrder = useRef<string[]>([]);
+  const lastRects = useRef(new Map<string, DOMRect>());
   const abortRef = useRef<AbortController | null>(null);
   const expectedRef = useRef<string[] | null>(null);
   expectedRef.current = expected;
@@ -304,13 +304,15 @@ export default function Usage() {
     if (initial) {
       setReceived(new Map());
       setExpected(null);
+      setAccountsSettled(false);
+      lockedOrder.current = [];
       setStatus({ text: "Loading..." });
     }
     // Registered accounts are optional; without any, the page is unchanged.
     apiGet<AccountsResponse>("/api/accounts" + (force ? "?force=1" : ""))
       .then(setAccounts)
-      .catch(() => setAccounts(null));
-    const next = new Map<string, ProviderResult>();
+      .catch(() => setAccounts(null))
+      .finally(() => setAccountsSettled(true));
     let discoveryErrors: { provider?: { name?: string; key?: string } | string; detail?: string }[] = [];
     try {
       const r = await fetch("/api/usage/stream" + (force ? "?force=1" : ""), {
@@ -334,13 +336,9 @@ export default function Usage() {
           if (msg.providers_expected) {
             discoveryErrors = msg.discovery_errors || [];
             setExpected(msg.providers_expected);
-            for (const key of next.keys()) {
-              if (!msg.providers_expected.includes(key)) next.delete(key);
-            }
-            setReceived(new Map(next));
+            setReceived((prev) => new Map([...prev].filter(([k]) => msg.providers_expected.includes(k))));
           } else if (msg.provider) {
-            next.set(msg.provider.key, msg.provider);
-            setReceived(new Map(next));
+            setReceived((prev) => new Map(prev).set(msg.provider.key, msg.provider));
             got++;
             setStatus({ text: `Loading ${got}/${(msg.providers_expected ?? expectedRef.current ?? []).length || got}...` });
           } else if (msg.done) {
@@ -416,12 +414,64 @@ export default function Usage() {
     return () => setActions(null);
   }, [setActions, status, autoRefresh, loading, load]);
 
-  const arrived = accountCards(sortProviders([...received.values()]), accounts);
-  const pending = (expected || []).filter((k) => !received.has(k));
+  // Cards wait for the accounts response (it decides how many cards a
+  // provider becomes), then sit in fixed slots (expected order, or the last
+  // sorted order on a refresh) so nothing jumps. They are sorted once when
+  // the stream ends.
+  const settling = loading || !accountsSettled;
+  const ready = accountsSettled ? [...received.values()] : [];
+  const sorted = accountCards(sortProviders(ready), accounts);
+  const slotOf = (c: Card) => {
+    const i = lockedOrder.current.indexOf(c.id);
+    return i >= 0 ? i : 1000 + (expected || []).indexOf(c.result.key);
+  };
+  const missing = (expected || []).filter((k) => !ready.some((r) => r.key === k));
+  const skeletonCount = (k: string) =>
+    accountsSettled ? Math.max(1, accounts?.accounts.filter((a) => a.provider === k).length ?? 0) : 1;
+  const slots: ({ card: Card } | { skel: string })[] = settling
+    ? [
+        ...sorted.map((card) => ({ card, at: slotOf(card) })),
+        ...missing.flatMap((k) =>
+          Array.from({ length: skeletonCount(k) }, (_, n) => ({
+            skel: n ? `${k}:${n}` : k,
+            at: 1000 + (expected || []).indexOf(k) + 0.5 + n / 100,
+          })),
+        ),
+      ]
+        .sort((a, b) => a.at - b.at)
+        .map(({ at: _at, ...slot }) => slot)
+    : sorted.map((card) => ({ card }));
+  const ranked = !settling || lockedOrder.current.length > 0;
+  const cardIds = slots.map((sl) => ("card" in sl ? sl.card.id : "skel:" + sl.skel)).join("|");
+
+  useEffect(() => {
+    if (!settling) lockedOrder.current = sorted.map((c) => c.id);
+  });
+
+  // FLIP: reordering moves cards with a transform, which is not layout shift.
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    if (!grid) return;
+    const next = new Map<string, DOMRect>();
+    grid.querySelectorAll<HTMLElement>("[data-flip]").forEach((el) => {
+      const key = el.dataset.flip!;
+      const rect = el.getBoundingClientRect();
+      next.set(key, rect);
+      const prev = lastRects.current.get(key);
+      if (!prev || (prev.left === rect.left && prev.top === rect.top)) return;
+      el.style.transition = "none";
+      el.style.transform = `translate(${prev.left - rect.left}px, ${prev.top - rect.top}px)`;
+      requestAnimationFrame(() => {
+        el.style.transition = "transform 300ms ease";
+        el.style.transform = "";
+      });
+    });
+    lastRects.current = next;
+  }, [cardIds]);
 
   return (
     <>
-      <div role="list" aria-label="AI provider usage cards" className="grid grid-cols-[repeat(auto-fill,minmax(272px,1fr))] gap-3">
+      <div ref={gridRef} role="list" aria-label="AI provider usage cards" className="grid grid-cols-[repeat(auto-fill,minmax(272px,1fr))] gap-3">
         {expected === null && (
           <div role="status" aria-busy="true" className="pointer-events-none col-span-full rounded-[18px] border-[0.5px] border-line bg-canvas px-5 py-4.5">
             <div className="flex items-center gap-2.5 font-semibold">
@@ -438,34 +488,25 @@ export default function Usage() {
           <div role="listitem" className="col-span-full grid min-h-[220px] place-items-center rounded-[18px] border-[0.5px] border-line bg-canvas text-center">
             <div className="max-w-[360px]">
               <BarChart3 className="mx-auto mb-3.5 size-9 text-ink-ter" />
-              <h2 className="m-0 mb-2 text-[15px] font-semibold tracking-[-0.011em]">No configured providers found</h2>
+              <h2 className="m-0 mb-2 text-[15px] font-semibold tracking-[-0.011em]">No providers found</h2>
               <p className="m-0 text-[13px] leading-[1.45] text-ink-48">
-                Sign in with an AI coding provider, then refresh this dashboard.
+                Sign in to a provider CLI, then refresh.
               </p>
             </div>
           </div>
         )}
-        {arrived.map((p, i) => (
-          <ProviderCard key={p.id} p={p.result} rank={i} active={p.active} />
-        ))}
-        {pending.map((k) => (
-          <SkeletonCard key={k} name={k} />
-        ))}
+        {slots.map((sl, i) =>
+          "card" in sl ? (
+            <ProviderCard key={sl.card.id} p={sl.card.result} rank={ranked ? i : null} active={sl.card.active} flipKey={sl.card.id} />
+          ) : (
+            <SkeletonCard key={"skel:" + sl.skel} name={sl.skel.split(":")[0]} />
+          ),
+        )}
       </div>
 
-      <footer className={cn("px-0.5 pb-10 pt-5 text-xs leading-[1.45] tracking-[-0.004em] text-ink-ter", (expected === null || pending.length > 0) && "invisible")}>
-        {autoRefresh && <span>Auto-refreshes every 5 minutes.</span>}
-        <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5" aria-label="Source legend">
-          <span className="flex items-center gap-1.5">
-            <span className="size-2 rounded-full" style={{ background: "var(--ok)" }} />
-            <b className="text-ink-48">Live</b> - pulled from provider API
-          </span>
-          <span className="flex items-center gap-1.5">
-            <span className="size-2 rounded-full" style={{ background: "var(--err)" }} />
-            <b className="text-ink-48">Error</b> - live usage unavailable or unusable
-          </span>
-        </div>
-      </footer>
+      {autoRefresh && (
+        <p className="m-0 px-0.5 pb-10 pt-5 text-xs text-ink-48">Refreshes every 5 min</p>
+      )}
     </>
   );
 }

@@ -31,15 +31,15 @@ const KIND_LABEL: Record<string, string> = {
 // could not be evaluated. Presence means "configured", not "verified
 // working" - the first real request still proves the route.
 function providerDot(p: ProviderInfo): [string, string] {
-  if (p.ready === true) return ["var(--ok)", "credential or presence evidence found"];
-  if (p.ready === false) return ["var(--ink-ter)", "no local evidence - set a key or sign in"];
-  return ["var(--warn)", "evidence unavailable"];
+  if (p.ready === true) return ["var(--ok)", "ready: credential or sign-in found"];
+  if (p.ready === false) return ["var(--ink-ter)", "not set up: add a key or sign in"];
+  return ["var(--warn)", "unknown: could not check"];
 }
 
 function ProviderCard({ p }: { p: ProviderInfo }) {
   const [color, dotTitle] = providerDot(p);
   return (
-    <Card className="min-w-0 px-4 py-3">
+    <Card data-search-id={`provider:${p.integration}`} className="min-w-0 px-4 py-3">
       <div className="flex items-center gap-2">
         <Monogram name={p.provider} />
         <span
@@ -55,12 +55,13 @@ function ProviderCard({ p }: { p: ProviderInfo }) {
         />
       </div>
       <div className="mt-1 text-xs text-ink-48">
-        provider: <span className="font-mono">{p.provider}</span>
+        <span className="font-mono">{p.provider}</span>
       </div>
-      <div className="mt-2.5 flex flex-wrap gap-1.5">
-        <Badge variant="accent">chat</Badge>
-        {p.embeddings && <Badge variant="info">embeddings</Badge>}
-      </div>
+      {p.embeddings && (
+        <div className="mt-2.5">
+          <Badge variant="info">embeddings</Badge>
+        </div>
+      )}
     </Card>
   );
 }
@@ -87,7 +88,7 @@ export default function Providers() {
       );
     } catch (e) {
       setGroups([]);
-      setError(`Providers failed to load: ${(e as Error).message}`);
+      setError(`Could not load providers: ${(e as Error).message}`);
     }
   }, []);
 
@@ -98,29 +99,24 @@ export default function Providers() {
 
   return (
     <section aria-label="Providers">
-      <p className="m-0 max-w-[66ch] text-[13px] leading-[1.45] tracking-[-0.006em] text-ink-48">
-        Executable integrations the gateway can route requests to, grouped by integration kind. The dot
-        marks whether the integration's credential or presence evidence exists locally - "ready" means
-        configured, not that a live request has been verified.
-      </p>
-      <div className="mt-2.5 flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-ink-48" aria-label="Readiness legend">
+      <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-ink-48" aria-label="Readiness legend">
         <span className="flex items-center gap-1.5">
           <span className="size-2 rounded-full" style={{ background: "var(--ok)" }} />
-          credential or presence evidence found
+          Ready
         </span>
         <span className="flex items-center gap-1.5">
           <span className="size-2 rounded-full" style={{ background: "var(--ink-ter)" }} />
-          no local evidence
+          Not set up
         </span>
         <span className="flex items-center gap-1.5">
           <span className="size-2 rounded-full" style={{ background: "var(--warn)" }} />
-          evidence unavailable
+          Unknown
         </span>
       </div>
-      {empty && <Card className="mt-3.5 px-[18px] py-5 text-center text-[13px] text-ink-ter">No executable integrations are registered.</Card>}
+      {empty && <Card className="mt-3.5 px-[18px] py-5 text-center text-[13px] text-ink-ter">No integrations registered.</Card>}
       {groups.map(([kind, items]) => (
         <div key={kind}>
-          <h3 className="mb-0 mt-5 text-[11px] font-bold uppercase tracking-[0.07em] text-ink-ter">
+          <h3 className="mb-0 mt-5 text-[11px] font-bold uppercase tracking-[0.07em] text-ink-48">
             {KIND_LABEL[kind]}
           </h3>
           <div className="mt-2 grid grid-cols-[repeat(auto-fill,minmax(240px,1fr))] gap-2.5">

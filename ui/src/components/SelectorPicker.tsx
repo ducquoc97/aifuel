@@ -13,8 +13,8 @@ import { cn } from "@/lib/utils";
 export const PICKER_RAW = "__raw";
 
 const AUTO_NOTES: Record<string, string> = {
-  auto: "auto - the gateway plans a provider per request, so the target can change; the Logs tab shows what actually ran.",
-  decide: "decide - like auto, but a decision model (TypeSafe Jev) picks which ranked provider leads; falls back to auto order if it is unreachable.",
+  auto: "The gateway picks a provider per request. Logs show what ran.",
+  decide: "Like auto, but a decision model picks the lead.",
 };
 
 export interface PickerValue {
@@ -316,7 +316,7 @@ export function SelectorPicker({
       )}
 
       {agentNote && (
-        <div className={cn("basis-full text-[11px] leading-[1.4] text-ink-ter", stack && "basis-auto")}>
+        <div className={cn("basis-full text-[11px] leading-[1.4] text-ink-48", stack && "basis-auto")}>
           {agentNote}
         </div>
       )}

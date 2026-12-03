@@ -38,20 +38,20 @@ function AccountRow({
 }) {
   const anchor = anchorPeriod(a.windows);
   return (
-    <div className="rounded-[14px] border-[0.5px] border-line bg-canvas px-4 py-3.5">
+    <div data-search-id={`account:${a.provider}:${a.id}`} className="rounded-[14px] border-[0.5px] border-line bg-canvas px-4 py-3.5">
       <div className="flex flex-wrap items-center gap-2">
         <span className="text-[14px] font-semibold tracking-[-0.011em]">{a.label}</span>
         {a.active && <Badge variant="ok">Active</Badge>}
         {a.plan && <Badge>{a.plan.charAt(0).toUpperCase() + a.plan.slice(1)}</Badge>}
-        {!a.ok && <Badge variant="err">Unavailable</Badge>}
-        <span className="text-xs text-ink-ter">{a.id}</span>
+        {!a.ok && <Badge variant="err">Error</Badge>}
+        <span className="text-xs text-ink-48">{a.id}</span>
         <span className="ml-auto flex gap-2">
           {!a.active && (
             <Button disabled={busy} onClick={onSwitch} aria-label={`Switch to ${a.label}`}>
               Switch
             </Button>
           )}
-          <Button disabled={busy} onClick={onRemove} aria-label={`Remove ${a.label}`}>
+          <Button variant="danger" disabled={busy} onClick={onRemove} aria-label={`Remove ${a.label}`}>
             Remove
           </Button>
         </span>
@@ -101,12 +101,12 @@ export default function Accounts() {
   const switchTo = (a: AccountView) =>
     mutate("/api/accounts/switch", { provider: a.provider, id: a.id }, (r: SwitchResult) =>
       r.live_reload
-        ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Running sessions pick it up on their next request.`
-        : `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Restart running sessions and continue with: ${r.resume}`,
+        ? `Switched to ${r.label}.`
+        : `Switched to ${r.label}. Restart, then run: ${r.resume}`,
     );
 
   const remove = (a: AccountView) => {
-    if (!window.confirm(`Remove ${a.label} from aifuel? The login itself stays in its CLI.`)) return;
+    if (!window.confirm(`Remove ${a.label}? Its CLI login stays.`)) return;
     mutate("/api/accounts/remove", { provider: a.provider, id: a.id }, () => `Removed ${a.label}.`);
   };
 
@@ -115,12 +115,8 @@ export default function Accounts() {
 
   return (
     <div className="flex flex-col gap-6 pb-10">
-      <p className="m-0 max-w-[640px] text-[13px] leading-[1.45] text-ink-48">
-        Switching rewrites the default login. Claude Code picks it up on its next request; Codex and Copilot need a restart
-        (<code>codex resume --last</code>, <code>copilot --continue</code>). To run another account side by side without touching the default,
-        use <code>aifuel account run ID -- claude</code>.
-      </p>
-      {PROVIDERS.map((provider) => {
+      {/* Later sections wait for data so a late list cannot push them down. */}
+      {PROVIDERS.filter((_, i) => accounts !== null || i === 0).map((provider) => {
         const own = (accounts ?? []).filter((a) => a.provider === provider);
         return (
           <section key={provider} aria-label={`${PROVIDER_TITLE[provider]} accounts`}>
@@ -132,16 +128,17 @@ export default function Accounts() {
                 disabled={busy}
                 onClick={() => snapshot(provider)}
                 aria-label={`Snapshot current ${PROVIDER_TITLE[provider]} login`}
+                title="Save the current CLI login as an account"
               >
                 <Plus />
-                Snapshot current login
+                Snapshot
               </Button>
             </div>
             <div className="flex flex-col gap-3">
-              {accounts === null && <div className="skel h-[444px] max-sm:h-[502px] rounded-[14px]" role="status" aria-label="Loading accounts" />}
+              {accounts === null && <div className="skel h-[222px] rounded-[14px]" role="status" aria-label="Loading accounts" />}
               {accounts !== null && own.length === 0 && (
                 <div className="rounded-[14px] border-[0.5px] border-line bg-canvas px-4 py-5 text-[13px] text-ink-48">
-                  No accounts yet. Sign in with the CLI, then snapshot the current login.
+                  No accounts yet.
                 </div>
               )}
               {own.map((a) => (

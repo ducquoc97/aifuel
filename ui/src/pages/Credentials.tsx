@@ -24,8 +24,8 @@ interface AuthEntry {
 
 function labels(entry: AuthEntry) {
   return entry.kind === "session"
-    ? { noun: "session", stored: "Session stored", placeholder: "Paste session token or Cookie header", aria: `session credential for ${entry.name}`, button: "Save session", saved: "Stored session credential" }
-    : { noun: "key", stored: "Key stored", placeholder: "Paste API key", aria: `API key for ${entry.name}`, button: "Save key", saved: "Stored API key" };
+    ? { noun: "session", stored: "Stored", placeholder: "Session token", aria: `session credential for ${entry.name}`, button: "Save", saved: "Stored session credential" }
+    : { noun: "key", stored: "Stored", placeholder: "API key", aria: `API key for ${entry.name}`, button: "Save", saved: "Stored API key" };
 }
 
 async function post(path: string, body: unknown) {
@@ -56,7 +56,7 @@ function CredentialRow({ entry, onChanged }: { entry: AuthEntry; onChanged: () =
     try {
       await post("/api/auth/set-key", { integration: entry.id, key: value });
       setValue("");
-      toast.success(`Stored ${noun} for ${entry.id}.`);
+      toast.success(`Saved ${noun}.`);
       onChanged();
     } catch (e2) {
       toast.error(String((e2 as Error).message || e2));
@@ -67,11 +67,11 @@ function CredentialRow({ entry, onChanged }: { entry: AuthEntry; onChanged: () =
 
   const remove = async () => {
     if (!entry.credential) return;
-    if (!window.confirm(`Remove stored credential ${entry.credential}?`)) return;
+    if (!window.confirm(`Remove ${entry.credential}?`)) return;
     try {
       const data = await post("/api/auth/remove", { credential: entry.credential });
       const warnings = (data.warnings || []).join("; ");
-      toast.success(`Removed ${entry.credential}.${warnings ? " " + warnings : ""}`);
+      toast.success(`Removed.${warnings ? " " + warnings : ""}`);
       onChanged();
     } catch (e) {
       toast.error(String((e as Error).message || e));
@@ -79,21 +79,21 @@ function CredentialRow({ entry, onChanged }: { entry: AuthEntry; onChanged: () =
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
+    <div data-search-id={`credential:${entry.id}`} className="flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
       <div className="min-w-[240px] flex-1">
         <div className="text-sm font-semibold tracking-[-0.008em]">
-          {entry.name} <span className="text-xs font-normal text-ink-ter">{entry.id}</span>
+          {entry.name} <span className="text-xs font-normal text-ink-48">{entry.id}</span>
         </div>
         <div className="mt-2 flex flex-wrap gap-1.5">
           {entry.stored ? (
             <Badge variant="ok">{l.stored}</Badge>
           ) : entry.env_set && entry.env_var ? (
-            <Badge variant="accent">env {entry.env_var} set</Badge>
+            <Badge variant="accent">env {entry.env_var}</Badge>
           ) : (
-            <Badge>No credential</Badge>
+            <Badge>None</Badge>
           )}
         </div>
-        {entry.source && (
+        {entry.source && (entry.stored || entry.env_set) && (
           <div className="mt-1.5 text-xs text-ink-48 tabular-nums">{entry.source}</div>
         )}
       </div>
@@ -120,7 +120,7 @@ function CredentialRow({ entry, onChanged }: { entry: AuthEntry; onChanged: () =
         </form>
       ) : (
         <div className="text-[12.5px] text-ink-ter">
-          Reads its {l.noun} from {entry.env_var} - export it in your shell.
+          Set <code>{entry.env_var}</code> in your shell
         </div>
       )}
     </div>
@@ -142,7 +142,7 @@ export default function Credentials() {
       setError("");
     } catch (e) {
       setEntries([]);
-      setError(`Connect list failed: ${String((e as Error).message || e)}`);
+      setError(`Could not load credentials: ${String((e as Error).message || e)}`);
     }
   }, []);
 
@@ -152,16 +152,10 @@ export default function Credentials() {
 
   return (
     <section aria-label="Provider credentials">
-      <p className="m-0 max-w-[62ch] text-[13px] leading-[1.45] tracking-[-0.006em] text-ink-48">
-        Store an API key or a browser-session credential for an integration - the same store{" "}
-        <code className="rounded-[5px] bg-ink/[0.04] px-1.5 py-px text-xs">aifuel auth set-key</code> and{" "}
-        <code className="rounded-[5px] bg-ink/[0.04] px-1.5 py-px text-xs">aifuel auth set-session</code>{" "}
-        write. Credentials are saved locally, never displayed.
-      </p>
-      <div className="mt-4 flex flex-col gap-2.5">
+      <div className="flex flex-col gap-2.5">
         {entries.length === 0 && !error && (
-          <div className="text-[12.5px] text-ink-ter">
-            No credential-bearing integrations are registered.
+          <div className="text-[12.5px] text-ink-48">
+            No integrations need credentials.
           </div>
         )}
         {entries.map((e) => (
