@@ -111,7 +111,6 @@ export function AppShell() {
   }, []);
 
   useEffect(() => setDrawer(false), [location.pathname]);
-  useEffect(() => setActions(null), [location.pathname]);
 
   const pages = useMemo(
     () => NAV.map((n) => ({ id: `page:${n.to}`, kind: "Pages" as const, label: n.label, hint: n.desc, to: n.to })),
@@ -258,7 +257,7 @@ export function AppShell() {
           </div>
         </header>
 
-        <main className="content-grid flex-1 p-6 max-lg:p-4">
+        <main className="content-plain flex-1 p-6 max-lg:p-4">
           <div className="mx-auto max-w-[1160px]">
             <HeaderActionsCtx.Provider value={{ setActions }}>
               <Outlet />

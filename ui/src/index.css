@@ -118,7 +118,6 @@
   --shadow-hover: 0 4px 14px rgba(29, 29, 31, 0.10), 0 0 0 0.5px rgba(29, 29, 31, 0.04);
   --shadow-pop: 0 4px 16px rgba(29, 29, 31, 0.14);
   --dot: rgba(29, 29, 31, 0.14);
-  --grid-line: rgba(29, 29, 31, 0.035);
 }
 
 /* ---- dark tokens (mavos .dark palette: bg 20/25/31, neutral accent) ---- */
@@ -155,7 +154,6 @@
   --shadow-hover: 0 4px 14px rgba(0, 0, 0, 0.4), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
   --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.5);
   --dot: rgba(255, 255, 255, 0.12);
-  --grid-line: rgba(255, 255, 255, 0.03);
 }
 
 @theme inline {
@@ -205,22 +203,9 @@ body {
 code, pre { font-family: var(--font-mono) }
 button, input, select, textarea { font: inherit }
 
-/* Grid wallpaper canvas under page content. */
-.content-grid {
-  background-color: var(--pearl);
-  background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px),
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: 26px 26px;
-}
-
-.login-grid {
-  background-image:
-    linear-gradient(var(--grid-line) 1px, transparent 1px) ,
-    linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: 28px 28px;
-  background-color: var(--parchment);
-}
+/* Plain page surface: white in light, the deepest tone in dark. */
+.content-plain { background-color: var(--canvas) }
+:root.dark .content-plain { background-color: var(--pearl) }
 
 /* ---- Route board: node-graph canvas ---- */
 .gw-board {

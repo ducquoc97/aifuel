@@ -47,7 +47,7 @@ export default function Login() {
   };
 
   return (
-    <main className="login-grid grid min-h-screen place-items-center">
+    <main className="grid bg-parchment min-h-screen place-items-center">
       <div className="w-[min(360px,calc(100vw-32px))] rounded-[18px] border border-line bg-canvas px-7 py-8 shadow-[var(--shadow-card)]">
         <div className="mb-1.5 flex items-center gap-2.5 text-[15px] font-semibold">
           <span className="flex size-[30px] items-center justify-center rounded-lg bg-accent">
