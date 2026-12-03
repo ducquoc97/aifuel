@@ -30,6 +30,7 @@ export default function Routes() {
   const [createName, setCreateName] = useState("");
   const [picker, setPicker] = useState<PickerValue>(EMPTY_PICKER);
   const [createSteps, setCreateSteps] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -46,6 +47,8 @@ export default function Routes() {
     } catch (e) {
       setTable({ aliases: {}, combos: {} });
       setError(`Could not load routes: ${(e as Error).message}`);
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -205,7 +208,7 @@ export default function Routes() {
       )}
 
       <div className="mt-2 divide-y divide-hairline">
-        {names.length === 0 ? (
+        {!loaded ? null : names.length === 0 ? (
           <div className="py-5 text-[13px] text-ink-48">{combo ? "No dynamic routes yet." : "No aliases yet."}</div>
         ) : (
           names.map((name) => {
