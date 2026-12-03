@@ -54,6 +54,8 @@ pub(super) struct View {
 struct Output {
     view: View,
     raw: Vec<u8>,
+    /// The last stderr line, which is where a failing CLI explains itself.
+    last_error: Option<String>,
 }
 
 /// Reads the login the command left in the pending directory and registers it.
@@ -84,8 +86,14 @@ impl Job {
         parse::strip_ansi(&String::from_utf8_lossy(&lock(&self.output).raw))
     }
 
-    fn feed(&self, chunk: &[u8]) {
+    fn feed(&self, chunk: &[u8], stderr: bool) {
         let mut output = lock(&self.output);
+        if stderr {
+            let text = parse::strip_ansi(&String::from_utf8_lossy(chunk));
+            if let Some(line) = text.lines().map(str::trim).rfind(|line| !line.is_empty()) {
+                output.last_error = Some(line.to_owned());
+            }
+        }
         output.raw.extend_from_slice(chunk);
         if output.raw.len() > OUTPUT_CAP {
             let excess = output.raw.len() - OUTPUT_CAP;
@@ -102,7 +110,15 @@ impl Job {
 
     fn cancel(&self) {
         self.cancelled.store(true, Ordering::SeqCst);
-        let _ = lock(&self.child).kill();
+        let mut child = lock(&self.child);
+        // Harness launchers are often wrapper scripts; the real login is a
+        // grandchild, so end the whole process group the job started.
+        #[cfg(unix)]
+        let _ = Command::new("kill")
+            .args(["-TERM", "--", &format!("-{}", child.id())])
+            .stderr(Stdio::null())
+            .status();
+        let _ = child.kill();
     }
 }
 
@@ -115,6 +131,8 @@ fn launch(
     finish: Finish,
 ) -> Result<String, String> {
     let program = command.get_program().to_string_lossy().into_owned();
+    #[cfg(unix)]
+    std::os::unix::process::CommandExt::process_group(&mut command, 0);
     let mut child = command
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
@@ -141,6 +159,7 @@ fn launch(
                 error: None,
             },
             raw: Vec::new(),
+            last_error: None,
         }),
         child: Mutex::new(child),
         stdin: Mutex::new(stdin),
@@ -148,8 +167,9 @@ fn launch(
     });
     let readers: Vec<_> = pipes
         .into_iter()
-        .flatten()
-        .map(|mut pipe| {
+        .zip([false, true])
+        .filter_map(|(pipe, stderr)| pipe.map(|pipe| (pipe, stderr)))
+        .map(|(mut pipe, stderr)| {
             let job = Arc::clone(&job);
             thread::spawn(move || {
                 let mut buffer = [0u8; 4096];
@@ -157,7 +177,7 @@ fn launch(
                     if read == 0 {
                         break;
                     }
-                    job.feed(&buffer[..read]);
+                    job.feed(&buffer[..read], stderr);
                 }
             })
         })
@@ -203,7 +223,10 @@ fn launch(
             Ok(status) if status.success() => finish(&pending),
             Ok(status) => {
                 let text = job.text();
-                let last = text.lines().map(str::trim).rfind(|line| !line.is_empty());
+                let last_error = lock(&job.output).last_error.clone();
+                let last = last_error
+                    .as_deref()
+                    .or_else(|| text.lines().map(str::trim).rfind(|line| !line.is_empty()));
                 Err(match last {
                     Some(line) => format!("{program} exited with {status}: {line}"),
                     None => format!("{program} exited with {status}"),
