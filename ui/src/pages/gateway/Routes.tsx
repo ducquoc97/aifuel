@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Monogram } from "@/components/Monogram";
 import { RowMenu } from "@/components/RowMenu";
+import { Segmented } from "@/components/ui/segmented";
 import { SelectorPicker, assembleSelector, type PickerValue } from "@/components/SelectorPicker";
 import RouteBoard, { type RouteTable } from "./RouteBoard";
 import { Msg, usePageHeader } from "./shared";
@@ -29,6 +30,7 @@ export default function Routes() {
   const [createName, setCreateName] = useState("");
   const [picker, setPicker] = useState<PickerValue>(EMPTY_PICKER);
   const [createSteps, setCreateSteps] = useState<string[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -45,6 +47,8 @@ export default function Routes() {
     } catch (e) {
       setTable({ aliases: {}, combos: {} });
       setError(`Could not load routes: ${(e as Error).message}`);
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -136,23 +140,17 @@ export default function Routes() {
   return (
     <section aria-label="Routes">
       <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div role="tablist" aria-label="Route kinds" className="inline-flex gap-0.5 rounded-full bg-ink/[0.04] p-[3px]">
-          {(["combos", "aliases"] as const).map((t) => (
-            <button
-              key={t}
-              role="tab"
-              type="button"
-              aria-selected={tab === t}
-              onClick={() => switchTab(t)}
-              className={cn(
-                "min-h-8 rounded-full px-3.5 text-[12.5px] font-medium tracking-[-0.004em] transition-colors",
-                tab === t ? "bg-canvas font-semibold text-ink shadow-[var(--shadow-hover)]" : "text-ink-48",
-              )}
-            >
-              {t === "combos" ? `Dynamic · ${Object.keys(table.combos).length}` : `Aliases · ${Object.keys(table.aliases).length}`}
-            </button>
-          ))}
-        </div>
+        <Segmented
+          role="tab"
+          segmentClass="min-w-[112px]"
+          label="Route kinds"
+          value={tab}
+          onChange={switchTab}
+          options={[
+            { id: "combos", label: "Dynamic", count: Object.keys(table.combos).length },
+            { id: "aliases", label: "Aliases", count: Object.keys(table.aliases).length },
+          ]}
+        />
         <Button variant={createOpen ? "ghost" : "default"} onClick={() => openCreate(!createOpen)}>
           <Plus className="size-3.5" />
           {combo ? "Add combo" : "Add alias"}
@@ -210,7 +208,7 @@ export default function Routes() {
       )}
 
       <div className="mt-2 divide-y divide-hairline">
-        {names.length === 0 ? (
+        {!loaded ? null : names.length === 0 ? (
           <div className="py-5 text-[13px] text-ink-48">{combo ? "No dynamic routes yet." : "No aliases yet."}</div>
         ) : (
           names.map((name) => {

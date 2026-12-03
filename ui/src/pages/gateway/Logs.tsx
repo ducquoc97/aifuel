@@ -35,6 +35,7 @@ const isFailure = (s?: number) => s !== undefined && s >= 400;
 
 export default function Logs() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
+  const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState("");
   const [limit, setLimit] = useState(200);
   const [filter, setFilter] = useState("");
@@ -48,6 +49,8 @@ export default function Logs() {
       setError("");
     } catch (e) {
       setError(`Could not load log: ${(e as Error).message}`);
+    } finally {
+      setLoaded(true);
     }
   }, []);
 
@@ -109,9 +112,9 @@ export default function Logs() {
             </TableRow>
           </TableHeader>
           <TableBody>
-            {shown.length === 0 && (
+            {loaded && shown.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} className="py-5 text-center text-ink-48">
+                <TableCell colSpan={7} className="py-5 text-[13px] text-ink-48">
                   {entries.length ? "No matches." : "No requests yet."}
                 </TableCell>
               </TableRow>

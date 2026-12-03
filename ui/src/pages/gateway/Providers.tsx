@@ -3,9 +3,9 @@ import { useSearchParams } from "react-router-dom";
 import { toast } from "sonner";
 import { Download } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Segmented } from "@/components/ui/segmented";
 import { apiGet } from "@/lib/api";
 import { refreshCatalog, summarizeRefresh } from "@/lib/models";
-import { cn } from "@/lib/utils";
 import { usePageHeader } from "./shared";
 import { ProviderRow, statusOf, type ProviderEntry } from "./ProviderRow";
 
@@ -199,23 +199,14 @@ export default function Providers() {
 
   return (
     <section aria-label="Providers">
-      <div role="group" aria-label="Filter by status" className="flex flex-wrap gap-1.5">
-        {FILTERS.map((f) => (
-          <button
-            key={f.id}
-            type="button"
-            aria-pressed={filter === f.id}
-            onClick={() => setParams(f.id === "ready" ? {} : { status: f.id }, { replace: true })}
-            className={cn(
-              "inline-flex min-h-8 items-center gap-1.5 rounded-full px-3 text-[12.5px] font-medium transition-colors",
-              filter === f.id ? "bg-ink/[0.08] font-semibold text-ink" : "text-ink-48 hover:bg-ink/[0.04] hover:text-ink",
-            )}
-          >
-            {f.label}
-            <span className="tabular-nums text-ink-48">{counts[f.id]}</span>
-          </button>
-        ))}
-      </div>
+      <Segmented
+        role="toggle"
+        segmentClass="min-w-[112px]"
+        label="Filter by status"
+        value={filter}
+        onChange={(id) => setParams(id === "ready" ? {} : { status: id }, { replace: true })}
+        options={FILTERS.map((f) => ({ id: f.id, label: f.label, count: counts[f.id] }))}
+      />
       {loaded && !error && groups.length === 0 && (
         <div className="py-5 text-[13px] text-ink-48">
           {filter === "ready" ? "Nothing is ready yet. Check Not set up to add a key or sign in." : "No integrations in this view."}

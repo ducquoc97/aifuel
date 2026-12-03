@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { toast } from "sonner";
 import { Eye, EyeOff, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -82,9 +82,8 @@ function PrivacyToggle() {
   const Icon = hidden ? EyeOff : Eye;
   return (
     <Button
-      variant="ghost"
       size="icon"
-      className="size-9 border-[0.5px] border-line text-ink"
+      className="size-8"
       onClick={toggle}
       aria-pressed={hidden}
       aria-label={hidden ? "Show emails and account ids" : "Hide emails and account ids"}
@@ -191,7 +190,7 @@ export default function Accounts() {
     setRefreshing({ loading: false, until });
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActions(
       <>
         <PrivacyToggle />
