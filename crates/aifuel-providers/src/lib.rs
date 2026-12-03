@@ -56,6 +56,9 @@ pub use credentials::{
     CredentialStoreError, KeyHealth, ManagedCredential, OAuthTokens, PoolKey, ResolvedAuth,
     env_override, is_pool_member, valid_env_var_name,
 };
+pub use copilot::{
+    active_token_key as copilot_active_token_key, parse_config as parse_copilot_config,
+};
 pub use discovery::{DiscoveryContext, DiscoveryContextError};
 pub use embeddings::{EmbeddingsOutcome, embeddings};
 pub use forward::{ForwardOutcome, post_json, post_raw};

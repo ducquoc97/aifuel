@@ -298,3 +298,28 @@ async fn copilot_collection_accepts_comment_lines_and_quota_snapshots() {
     assert_eq!(report.providers[0].windows[0].remaining_percent, Some(40.0));
     assert_eq!(report.providers[0].account_id.as_deref(), Some("user-1"));
 }
+
+#[tokio::test]
+async fn copilot_collection_reads_the_signed_in_user_not_the_first_token() {
+    let home = TestHome::new();
+    fs::create_dir_all(home.path.join(".copilot")).expect("Copilot directory should exist");
+    fs::write(
+        home.path.join(".copilot/config.json"),
+        r#"{"copilotTokens":{"https://github.com:alice":"a","https://github.com:bob":"b"},"lastLoggedInUser":{"host":"https://github.com","login":"bob"}}"#,
+    )
+    .expect("Copilot credentials should exist");
+    let (endpoint, server) = start_fixed_server(
+        r#"{"quota_snapshots":{"premium_interactions":{"entitlement":100,"remaining":40}}}"#,
+    );
+    let config = CollectionConfig {
+        copilot_user_url: endpoint.clone(),
+        copilot_token_url: endpoint,
+        ..CollectionConfig::default()
+    };
+    let monitoring =
+        ProviderMonitoring::new(&home.path, config).expect("provider monitoring should initialize");
+    let report = monitoring.collect_status().await;
+    server.join().expect("fixture server should finish");
+
+    assert_eq!(report.providers[0].account_id.as_deref(), Some("bob"));
+}

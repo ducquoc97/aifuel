@@ -102,6 +102,7 @@ pub async fn collect_usage(
     match provider {
         Provider::Claude => monitoring.collect_claude_at(credentials).await,
         Provider::Codex => monitoring.collect_codex_at(credentials).await,
+        Provider::Copilot => monitoring.collect_copilot_at(credentials).await,
     }
 }
 

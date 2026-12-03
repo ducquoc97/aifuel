@@ -49,7 +49,7 @@ pub fn command(args: &[String]) -> Result<u8, String> {
     let provider = request
         .provider
         .or_else(|| provider_of(&request.command))
-        .ok_or("cannot tell the harness from the command; pass --provider claude|codex")?;
+        .ok_or("cannot tell the harness from the command; pass --provider claude|codex|copilot")?;
     let current = runtime.block_on(choose(&store, provider, request.id.as_deref()))?;
     let threshold = match request.threshold {
         Some(threshold) => threshold,

@@ -32,7 +32,7 @@ pub fn import_file(
 ) -> Result<(Account, AddOutcome), String> {
     let spec = provider.spec();
     let login = match provider {
-        Provider::Codex => spec.read_login(&Layout {
+        Provider::Codex | Provider::Copilot => spec.read_login(&Layout {
             credentials: file.to_path_buf(),
             identity: file.to_path_buf(),
         })?,
