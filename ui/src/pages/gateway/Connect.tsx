@@ -122,7 +122,7 @@ export default function Connect() {
         <div role="status" className="mb-3.5 flex flex-wrap items-center justify-between gap-3 rounded-[11px] border-[0.5px] border-warn/40 bg-warn-tint px-[18px] py-3">
           <div className="text-[13px] font-semibold text-warn">No keys yet - /v1 is open to any local client.</div>
           <Link
-            to="/keys?tab=gateway"
+            to="/keys"
             className="inline-flex items-center rounded-full bg-canvas px-3.5 py-[7px] text-[12.5px] font-semibold text-ink hover:bg-ink/[0.06]"
           >
             Create a key
