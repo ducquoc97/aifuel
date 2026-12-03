@@ -1,12 +1,12 @@
 import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { toast } from "sonner";
-import { Eye, EyeOff, Plus, RefreshCw } from "lucide-react";
+import { Eye, EyeOff, Plus, Repeat, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useHeaderActions } from "@/components/AppShell";
 import { Monogram } from "@/components/Monogram";
 import { usePrivacy } from "@/lib/privacy";
-import { apiGet, apiPost } from "@/lib/api";
-import { PROVIDER_TITLE, type AccountView, type AccountsResponse } from "@/lib/accounts";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { PROVIDER_TITLE, type AccountView, type AccountsResponse, type AutoSettings } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
 import {
   AccountRow,
@@ -19,6 +19,8 @@ import {
   type UsageProvider,
 } from "./AccountParts";
 import { AddAccountDialog } from "./AddAccountDialog";
+import { AutoSwitchDialog, type AutoDraft } from "./AutoSwitch";
+import { autoNote } from "@/lib/autoNote";
 
 // Accounts page: every Claude Code / Codex CLI / GitHub Copilot login with its quota,
 // mirroring `aifuel account list|switch|remove|add`, plus read-only quota
@@ -105,6 +107,9 @@ export default function Accounts() {
   const [usage, setUsage] = useState<UsageProvider[]>([]);
   const [busy, setBusy] = useState(false);
   const [adding, setAdding] = useState<Multi | null>(null);
+  const [auto, setAuto] = useState<AutoSettings | null>(null);
+  const [autoInterval, setAutoInterval] = useState(30);
+  const [editingAuto, setEditingAuto] = useState<Multi | null>(null);
   const [pendingReset, setPendingReset] = useState<AccountView | null>(null);
   const [refreshing, setRefreshing] = useState<RefreshState>({ loading: false, until: 0 });
   const [now, setNow] = useState(() => Date.now());
@@ -124,8 +129,11 @@ export default function Accounts() {
       apiGet<{ providers?: UsageProvider[] }>("/api/usage"),
     ]);
     if (use.status === "fulfilled") setUsage(use.value.providers ?? []);
-    if (acc.status === "fulfilled") setAccounts(acc.value.accounts);
-    else {
+    if (acc.status === "fulfilled") {
+      setAccounts(acc.value.accounts);
+      setAuto(acc.value.auto);
+      setAutoInterval(acc.value.auto_interval_seconds);
+    } else {
       toast.error(acc.reason?.message ?? "Could not load accounts");
       setAccounts((prev) => prev ?? []);
     }
@@ -133,12 +141,28 @@ export default function Accounts() {
 
   useEffect(() => {
     load();
+    // The rotator acts on its own, so pick up its switches without a reload.
+    const t = setInterval(() => !document.hidden && load(), 30_000);
+    return () => clearInterval(t);
   }, [load]);
 
-  const run = async <T,>(path: string, body: unknown, done: (r: T) => void) => {
+  const saveAuto = (provider: Multi, draft: AutoDraft) =>
+    run(`/api/accounts/auto/${provider}`, draft, (r: Pick<AccountsResponse, "auto" | "auto_interval_seconds">) => {
+      setAuto(r.auto);
+      setAutoInterval(r.auto_interval_seconds);
+      setEditingAuto(null);
+      toast.success(draft.enabled ? "Auto-switch on." : "Auto-switch off.");
+    }, apiPut);
+
+  const run = async <T,>(
+    path: string,
+    body: unknown,
+    done: (r: T) => void,
+    send: (path: string, body: unknown) => Promise<unknown> = apiPost,
+  ) => {
     setBusy(true);
     try {
-      done((await apiPost(path, body)) as T);
+      done((await send(path, body)) as T);
     } catch (e) {
       toast.error((e as Error).message);
     } finally {
@@ -233,19 +257,37 @@ export default function Accounts() {
               label={`${PROVIDER_TITLE[provider]} accounts`}
               icon={<Monogram name={provider} />}
               title={PROVIDER_TITLE[provider]}
+              note={
+                !unsaved && auto
+                  ? autoNote(auto[provider], own.length, mask, provider !== "claude")
+                  : undefined
+              }
               action={
                 !unsaved && (
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => setAdding(provider)}
-                    aria-label={`Add ${PROVIDER_TITLE[provider]} account`}
-                    title="Add an account"
-                  >
-                    <Plus />
-                    Add
-                  </Button>
+                  <>
+                    <Button
+                      variant="ghost"
+                      className="w-[124px]"
+                      disabled={busy || !auto}
+                      onClick={() => setEditingAuto(provider)}
+                      aria-label={`Auto-switch ${PROVIDER_TITLE[provider]} accounts`}
+                      title="Switch accounts automatically when one runs low"
+                    >
+                      <Repeat />
+                      Auto-switch
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      className="w-[124px]"
+                      disabled={busy}
+                      onClick={() => setAdding(provider)}
+                      aria-label={`Add ${PROVIDER_TITLE[provider]} account`}
+                      title="Add an account"
+                    >
+                      <Plus />
+                      Add
+                    </Button>
+                  </>
                 )
               }
             >
@@ -271,6 +313,18 @@ export default function Accounts() {
           onClose={() => setAdding(null)}
           onAdded={load}
           onSaveCurrent={() => snapshot(adding)}
+        />
+      )}
+      {editingAuto && auto && (
+        <AutoSwitchDialog
+          title={PROVIDER_TITLE[editingAuto]}
+          accounts={activeFirst(accounts?.filter((a) => a.provider === editingAuto) ?? [])}
+          auto={auto[editingAuto]}
+          intervalSeconds={autoInterval}
+          busy={busy}
+          mask={mask}
+          onSave={(draft) => saveAuto(editingAuto, draft)}
+          onCancel={() => setEditingAuto(null)}
         />
       )}
       {pendingReset && (
