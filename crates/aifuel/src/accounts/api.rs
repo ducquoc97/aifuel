@@ -33,9 +33,14 @@ pub struct AddBody {
 pub async fn list(force: bool) -> Result<Value, String> {
     let store = Store::from_environment()?;
     let accounts = collect_views(&store, None, !force).await?;
+    let mut payload = auto_payload(&store)?;
+    payload["accounts"] = json!(accounts);
+    Ok(payload)
+}
+
+fn auto_payload(store: &Store) -> Result<Value, String> {
     Ok(json!({
-        "accounts": accounts,
-        "auto": auto_state(&store)?,
+        "auto": auto_state(store)?,
         "auto_interval_seconds": store.load()?.settings.auto_interval_seconds,
     }))
 }
@@ -64,7 +69,7 @@ pub fn set_auto(provider: &str, body: AutoBody) -> Result<Value, String> {
     let provider = Provider::parse(provider)?;
     let store = Store::from_environment()?;
     store.set_auto_rotate(provider, body.config, body.interval_seconds)?;
-    Ok(json!({ "ok": true, "auto": auto_state(&store)? }))
+    auto_payload(&store)
 }
 
 /// Re-fetch one account's quota, bypassing the cache but not the cooldown.
