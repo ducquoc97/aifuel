@@ -27,10 +27,9 @@ pub struct Asset {
 /// screen when the session check fails.
 pub fn page(path: &str) -> Option<String> {
     match path {
-        "/" | "/login" | "/accounts" | "/credentials" | "/gateway" | "/gateway/connect"
-        | "/gateway/providers" | "/gateway/routes" | "/gateway/keys" | "/gateway/logs" => {
-            Some(index_html())
-        }
+        "/" | "/login" | "/accounts" | "/usage" | "/keys" | "/credentials" | "/gateway"
+        | "/gateway/connect" | "/gateway/providers" | "/gateway/routes" | "/gateway/keys"
+        | "/gateway/logs" => Some(index_html()),
         _ => None,
     }
 }

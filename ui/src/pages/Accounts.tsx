@@ -294,9 +294,9 @@ export default function Accounts() {
             <section key={provider} aria-label={`${PROVIDER_TITLE[provider]} accounts`}>
               <div className="mb-3 flex min-h-8 items-center gap-2.5 text-[15px] font-semibold tracking-[-0.011em]">
                 <Monogram name={provider} />
-                {PROVIDER_TITLE[provider]}
+                <span className="whitespace-nowrap">{PROVIDER_TITLE[provider]}</span>
                 {(active || unsaved) && (
-                  <span className="min-w-0 truncate text-xs font-normal text-ink-48">
+                  <span className="min-w-0 truncate text-xs font-normal text-ink-48" title={active ? active.label : "not saved"}>
                     Active: <span className="font-semibold text-ink">{active ? active.label : "not saved"}</span>
                   </span>
                 )}
