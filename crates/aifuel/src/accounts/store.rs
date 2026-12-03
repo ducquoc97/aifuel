@@ -1,0 +1,342 @@
+//! Account registry: the index file plus one profile directory per account.
+//!
+//! Layout under the AI Fuel config directory:
+//!   accounts.json                      index (no credentials)
+//!   accounts/<provider>/<id>/          profile directory, used directly as
+//!                                      CLAUDE_CONFIG_DIR / CODEX_HOME
+//! The active account is never stored: it is whichever account's identity
+//! matches the harness's current default login.
+
+use super::fsutil::{create_private_dir, write_private};
+use super::spec::{Login, Provider};
+use serde::{Deserialize, Serialize};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+
+const SCHEMA_VERSION: u32 = 1;
+const LOCK_WAIT: Duration = Duration::from_secs(10);
+const LOCK_STALE: Duration = Duration::from_secs(120);
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Account {
+    pub provider: Provider,
+    pub id: String,
+    pub label: String,
+    pub identity: String,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Settings {
+    pub auto_threshold_percent: f64,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            auto_threshold_percent: 90.0,
+        }
+    }
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+pub struct Index {
+    pub schema_version: u32,
+    pub accounts: Vec<Account>,
+    #[serde(default)]
+    pub settings: Settings,
+}
+
+impl Default for Index {
+    fn default() -> Self {
+        Self {
+            schema_version: SCHEMA_VERSION,
+            accounts: Vec::new(),
+            settings: Settings::default(),
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum AddOutcome {
+    Added,
+    Refreshed,
+}
+
+pub struct Store {
+    pub(super) home: PathBuf,
+    pub(super) config_dir: PathBuf,
+}
+
+/// Holds the accounts lock; released on drop.
+pub struct LockGuard(PathBuf);
+
+impl Drop for LockGuard {
+    fn drop(&mut self) {
+        let _ = fs::remove_file(&self.0);
+    }
+}
+
+impl Store {
+    pub fn new(home: PathBuf, config_dir: PathBuf) -> Self {
+        Self { home, config_dir }
+    }
+
+    pub fn from_environment() -> Result<Self, String> {
+        Ok(Self::new(
+            crate::user_home_dir()?,
+            crate::aifuel_config_dir()?,
+        ))
+    }
+
+    pub fn home(&self) -> &Path {
+        &self.home
+    }
+
+    pub fn index_path(&self) -> PathBuf {
+        self.config_dir.join("accounts.json")
+    }
+
+    pub fn profile_dir(&self, provider: Provider, id: &str) -> PathBuf {
+        self.config_dir
+            .join("accounts")
+            .join(provider.as_str())
+            .join(id)
+    }
+
+    /// Scratch login directory for one supervised `account run`.
+    pub(super) fn run_dir(&self, provider: Provider) -> PathBuf {
+        self.config_dir.join("accounts/runs").join(format!(
+            "{}-{}",
+            provider.as_str(),
+            std::process::id()
+        ))
+    }
+
+    pub(super) fn backup_dir(&self) -> PathBuf {
+        self.config_dir.join("accounts/backups")
+    }
+
+    /// Serialize every mutation across CLI, auto-switcher and dashboard.
+    pub fn lock(&self) -> Result<LockGuard, String> {
+        let dir = self.config_dir.join("accounts");
+        create_private_dir(&dir)?;
+        let path = dir.join(".lock");
+        let started = Instant::now();
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => return Ok(LockGuard(path)),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&path)
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                        .and_then(|time| time.elapsed().ok())
+                        .is_some_and(|age| age > LOCK_STALE);
+                    if stale {
+                        let _ = fs::remove_file(&path);
+                    } else if started.elapsed() > LOCK_WAIT {
+                        return Err(format!(
+                            "another aifuel account operation holds {}; retry shortly",
+                            path.display()
+                        ));
+                    } else {
+                        std::thread::sleep(Duration::from_millis(100));
+                    }
+                }
+                Err(error) => return Err(format!("could not lock {}: {error}", path.display())),
+            }
+        }
+    }
+
+    pub fn load(&self) -> Result<Index, String> {
+        let path = self.index_path();
+        match fs::read_to_string(&path) {
+            Ok(text) => {
+                let index: Index = serde_json::from_str(&text)
+                    .map_err(|error| format!("{} is invalid: {error}", path.display()))?;
+                if index.schema_version != SCHEMA_VERSION {
+                    return Err(format!(
+                        "{} has unsupported schema_version {}",
+                        path.display(),
+                        index.schema_version
+                    ));
+                }
+                Ok(index)
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(Index::default()),
+            Err(error) => Err(format!("could not read {}: {error}", path.display())),
+        }
+    }
+
+    fn save(&self, index: &Index) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(index).map_err(|error| error.to_string())?;
+        write_private(&self.index_path(), &bytes)
+    }
+
+    pub fn find(&self, provider: Provider, id: &str) -> Result<Account, String> {
+        self.load()?
+            .accounts
+            .into_iter()
+            .find(|account| account.provider == provider && account.id == id)
+            .ok_or_else(|| {
+                format!(
+                    "no {} account {id:?}; see `aifuel account list`",
+                    provider.as_str()
+                )
+            })
+    }
+
+    /// The registered account matching the provider's current default login,
+    /// or None when the default login is absent or not registered.
+    pub fn active(&self, provider: Provider) -> Result<Option<Account>, String> {
+        let spec = provider.spec();
+        let Ok(login) = spec.read_login(&spec.default_layout(&self.home)) else {
+            return Ok(None);
+        };
+        Ok(self
+            .load()?
+            .accounts
+            .into_iter()
+            .find(|account| account.provider == provider && account.identity == login.identity))
+    }
+
+    pub fn read_profile(&self, account: &Account) -> Result<Login, String> {
+        let spec = account.provider.spec();
+        spec.read_login(&spec.profile_layout(&self.profile_dir(account.provider, &account.id)))
+    }
+
+    /// Register `login`, or refresh the stored snapshot when the same
+    /// identity is already registered. The caller holds the lock.
+    pub fn add_login(
+        &self,
+        provider: Provider,
+        login: &Login,
+        requested_id: Option<&str>,
+    ) -> Result<(Account, AddOutcome), String> {
+        let mut index = self.load()?;
+        let existing = index
+            .accounts
+            .iter()
+            .position(|account| account.provider == provider && account.identity == login.identity);
+        let (account, outcome) = match existing {
+            Some(position) => {
+                if let Some(id) = requested_id
+                    && id != index.accounts[position].id
+                {
+                    return Err(format!(
+                        "this login is already registered as {:?}; omit --id to refresh it",
+                        index.accounts[position].id
+                    ));
+                }
+                index.accounts[position].label = login.label.clone();
+                (index.accounts[position].clone(), AddOutcome::Refreshed)
+            }
+            None => {
+                let id = match requested_id {
+                    Some(id) => validate_id(id)?,
+                    None => unique_id(&index, provider, &login.label),
+                };
+                if index
+                    .accounts
+                    .iter()
+                    .any(|account| account.provider == provider && account.id == id)
+                {
+                    return Err(format!(
+                        "{} account id {id:?} is already in use",
+                        provider.as_str()
+                    ));
+                }
+                let account = Account {
+                    provider,
+                    id,
+                    label: login.label.clone(),
+                    identity: login.identity.clone(),
+                };
+                index.accounts.push(account.clone());
+                (account, AddOutcome::Added)
+            }
+        };
+        self.write_profile(&account, login)?;
+        self.save(&index)?;
+        Ok((account, outcome))
+    }
+
+    pub fn write_profile(&self, account: &Account, login: &Login) -> Result<(), String> {
+        let spec = account.provider.spec();
+        let dir = self.profile_dir(account.provider, &account.id);
+        create_private_dir(&dir)?;
+        spec.write_login(&spec.profile_layout(&dir), login)
+    }
+
+    /// Delete the account and its profile directory. Shared items are
+    /// symlinks, so the harness's real data is never touched.
+    pub fn remove(&self, provider: Provider, id: &str) -> Result<Account, String> {
+        let mut index = self.load()?;
+        let position = index
+            .accounts
+            .iter()
+            .position(|account| account.provider == provider && account.id == id)
+            .ok_or_else(|| format!("no {} account {id:?}", provider.as_str()))?;
+        let account = index.accounts.remove(position);
+        self.save(&index)?;
+        let dir = self.profile_dir(provider, id);
+        if dir.exists() {
+            fs::remove_dir_all(&dir)
+                .map_err(|error| format!("could not remove {}: {error}", dir.display()))?;
+        }
+        Ok(account)
+    }
+}
+
+pub fn validate_id(id: &str) -> Result<String, String> {
+    let valid = !id.is_empty()
+        && id.len() <= 32
+        && id.starts_with(|c: char| c.is_ascii_alphanumeric())
+        && id
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_');
+    if valid {
+        Ok(id.to_owned())
+    } else {
+        Err(format!(
+            "invalid account id {id:?}: use 1-32 lowercase letters, digits, '-' or '_'"
+        ))
+    }
+}
+
+fn unique_id(index: &Index, provider: Provider, label: &str) -> String {
+    let base: String = label
+        .split('@')
+        .next()
+        .unwrap_or(label)
+        .to_ascii_lowercase()
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+        .collect::<String>()
+        .trim_matches('-')
+        .chars()
+        .take(24)
+        .collect();
+    let base = if base.is_empty() {
+        "account".to_owned()
+    } else {
+        base
+    };
+    let taken = |id: &str| {
+        index
+            .accounts
+            .iter()
+            .any(|account| account.provider == provider && account.id == id)
+    };
+    if !taken(&base) {
+        return base;
+    }
+    (2..)
+        .map(|n| format!("{base}-{n}"))
+        .find(|id| !taken(id))
+        .expect("an unbounded range yields a free id")
+}

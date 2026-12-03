@@ -22,6 +22,9 @@ where
     if args.first().map(String::as_str) == Some("instance") {
         return aifuel::instance_cli::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("account") {
+        return aifuel::accounts::cli::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("approve") {
         return run_local_approval(&args[1..]);
     }
@@ -276,6 +279,7 @@ fn print_help() {
     println!("       aifuel run --integration INTEGRATION_ID [OPTIONS]");
     println!("       aifuel auth list|set-key|set-session|set-admin|remove-admin|remove");
     println!("       aifuel instance list|show|add|remove");
+    println!("       aifuel account list|add|import|switch|run|remove|auto");
     println!("       aifuel profile list|save|remove");
     println!("       aifuel model list|refresh [--provider PROVIDER_ID] [--json]");
     println!("       aifuel approve --run RUN_ID --input INPUT_ID --decision DECISION");

@@ -5,6 +5,7 @@ use crate::usage_helpers::{
 };
 use aifuel_core::{ProviderKey, ProviderUsage, QuotaWindow};
 use serde_json::Value;
+use std::path::Path;
 
 mod agent_run;
 pub(crate) use agent_run::ADAPTER as AGENT_RUN_ADAPTER;
@@ -19,8 +20,49 @@ pub(crate) fn collect(service: &ProviderMonitoring) -> MonitoringFuture<'_> {
 }
 
 async fn collect_live(service: &ProviderMonitoring) -> ProviderUsage {
-    let path = service.home_dir.join(".claude/.credentials.json");
-    let credentials = match read_json(&path) {
+    collect_at(service, &service.home_dir.join(".claude/.credentials.json")).await
+}
+
+/// Name the account behind the credential file at `path`, in the shape of
+/// Claude Code's `oauthAccount` record in `.claude.json`.
+pub(crate) async fn oauth_account(
+    service: &ProviderMonitoring,
+    path: &Path,
+) -> Result<Value, String> {
+    let credentials = read_json(path)?;
+    let token = deep_find(&credentials, &["accessToken", "access_token"])
+        .and_then(Value::as_str)
+        .ok_or("No access token in credentials")?;
+    let response = service
+        .client
+        .get(&service.config.claude_profile_url)
+        .bearer_auth(token)
+        .header("anthropic-beta", "oauth-2025-04-20")
+        .send()
+        .await
+        .map_err(|error| error.to_string())?;
+    let profile = response_json(response)
+        .await
+        .map_err(|error| with_reauth_hint(&error, "claude"))?;
+    let field = |section: &str, key: &str| {
+        profile
+            .get(section)
+            .and_then(|value| value.get(key))
+            .cloned()
+    };
+    let uuid = field("account", "uuid").ok_or("OAuth profile has no account uuid")?;
+    Ok(serde_json::json!({
+        "accountUuid": uuid,
+        "emailAddress": field("account", "email"),
+        "displayName": field("account", "display_name"),
+        "organizationUuid": field("organization", "uuid"),
+        "organizationName": field("organization", "name"),
+    }))
+}
+
+/// Collect usage with the credential file at `path` instead of the default login.
+pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> ProviderUsage {
+    let credentials = match read_json(path) {
         Ok(value) => value,
         Err(error) => return ProviderUsage::error(ProviderKey::Claude, error),
     };

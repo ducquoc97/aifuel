@@ -9,6 +9,7 @@ use crate::usage_helpers::{
 };
 use aifuel_core::{ProviderKey, ProviderUsage, QuotaWindow, ResetCredit, ResetCredits};
 use serde_json::Value;
+use std::path::Path;
 use std::process::Stdio;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
@@ -29,15 +30,32 @@ pub(crate) fn collect(service: &ProviderMonitoring) -> MonitoringFuture<'_> {
 }
 
 async fn collect_live(service: &ProviderMonitoring) -> ProviderUsage {
+    let path = service.home_dir.join(".codex/auth.json");
+    collect_with_refresh(service, &path, None).await
+}
+
+/// Collect usage with the auth file at `path` instead of the default login,
+/// refreshing that file (not the default login) through the app-server.
+pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> ProviderUsage {
+    collect_with_refresh(service, path, path.parent()).await
+}
+
+/// `codex_home` is the CODEX_HOME the app-server runs under; None means the
+/// default login.
+async fn collect_with_refresh(
+    service: &ProviderMonitoring,
+    path: &Path,
+    codex_home: Option<&Path>,
+) -> ProviderUsage {
     let mut refreshed = false;
     loop {
-        let usage = collect_once(service).await;
+        let usage = collect_file(service, path, codex_home).await;
         if !usage.detail.as_deref().is_some_and(is_auth_error) {
             return usage;
         }
         // The Codex CLI refreshes its own auth.json when the app-server serves
         // an authenticated request, so aifuel stays a pure credential reader.
-        if refreshed || app_server_rate_limits("codex").await.is_none() {
+        if refreshed || app_server_rate_limits("codex", codex_home).await.is_none() {
             return ProviderUsage::error(
                 ProviderKey::Codex,
                 with_reauth_hint(&usage.detail.unwrap_or_default(), "codex login"),
@@ -47,9 +65,12 @@ async fn collect_live(service: &ProviderMonitoring) -> ProviderUsage {
     }
 }
 
-async fn collect_once(service: &ProviderMonitoring) -> ProviderUsage {
-    let path = service.home_dir.join(".codex/auth.json");
-    let credentials = match read_json(&path) {
+async fn collect_file(
+    service: &ProviderMonitoring,
+    path: &Path,
+    codex_home: Option<&Path>,
+) -> ProviderUsage {
+    let credentials = match read_json(path) {
         Ok(value) => value,
         Err(error) => return ProviderUsage::error(ProviderKey::Codex, error),
     };
@@ -122,7 +143,7 @@ async fn collect_once(service: &ProviderMonitoring) -> ProviderUsage {
     let mut result = ProviderUsage::success(ProviderKey::Codex, windows);
     result.plan = data.get("plan_type").and_then(value_string);
     result.account_id = (!account.is_empty()).then_some(account);
-    result.reset_credits = reset_credits_for_usage(&data).await;
+    result.reset_credits = reset_credits_for_usage(&data, codex_home).await;
     result
 }
 
@@ -151,18 +172,21 @@ fn parse_reset_credits(data: &Value) -> Option<ResetCredits> {
         .and_then(parse_reset_credits_value)
 }
 
-async fn reset_credits_for_usage(data: &Value) -> Option<ResetCredits> {
+async fn reset_credits_for_usage(data: &Value, codex_home: Option<&Path>) -> Option<ResetCredits> {
     let reported = parse_reset_credits(data)?;
     if !reported.credits.is_empty() {
         return Some(reported);
     }
-    app_server_reset_credits_from("codex")
+    app_server_reset_credits_from("codex", codex_home)
         .await
         .or(Some(reported))
 }
 
-async fn app_server_reset_credits_from(program: &str) -> Option<ResetCredits> {
-    app_server_rate_limits(program)
+async fn app_server_reset_credits_from(
+    program: &str,
+    codex_home: Option<&Path>,
+) -> Option<ResetCredits> {
+    app_server_rate_limits(program, codex_home)
         .await?
         .get("result")
         .and_then(|result| result.get("rateLimitResetCredits"))
@@ -172,11 +196,15 @@ async fn app_server_reset_credits_from(program: &str) -> Option<ResetCredits> {
 /// Runs one `account/rateLimits/read` request against the Codex app-server and
 /// returns the raw JSON-RPC response. Receiving any reply means the CLI's own
 /// auth handling ran, including a token refresh persisted to auth.json.
-async fn app_server_rate_limits(program: &str) -> Option<Value> {
+async fn app_server_rate_limits(program: &str, codex_home: Option<&Path>) -> Option<Value> {
     let deadline = Instant::now() + APP_SERVER_TIMEOUT;
     let mut child = None;
     for candidate in crate::agent_execution::program_candidates(program) {
-        match Command::new(&candidate)
+        let mut command = Command::new(&candidate);
+        if let Some(home) = codex_home {
+            command.env("CODEX_HOME", home);
+        }
+        match command
             .args(["app-server", "--stdio"])
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -392,9 +420,10 @@ done
         permissions.set_mode(0o755);
         fs::set_permissions(&path, permissions).expect("app-server fixture should be executable");
 
-        let parsed = app_server_reset_credits_from(path.to_str().expect("fixture path is UTF-8"))
-            .await
-            .expect("app-server fixture should return reset credits");
+        let parsed =
+            app_server_reset_credits_from(path.to_str().expect("fixture path is UTF-8"), None)
+                .await
+                .expect("app-server fixture should return reset credits");
 
         assert_eq!(parsed.available_count, 2);
         assert_eq!(parsed.credits[0].title.as_deref(), Some("Full reset"));

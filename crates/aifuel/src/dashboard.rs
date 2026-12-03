@@ -284,10 +284,30 @@ fn handle_request<C>(
         },
         (&Method::Post, "/api/auth/set-key") => handle_set_key(request),
         (&Method::Post, "/api/auth/remove") => handle_remove(request),
+        // Accounts: several Claude/Codex logins per machine. Same CSRF
+        // boundary as the auth endpoints; responses never carry credentials.
+        (&Method::Get, "/api/accounts") => {
+            let result = runtime.block_on(aifuel::accounts::api::list(force));
+            respond_result(request, result);
+        }
+        (&Method::Post, "/api/accounts/switch") => respond_with_body(request, |body| {
+            runtime.block_on(aifuel::accounts::api::switch(body))
+        }),
+        (&Method::Post, "/api/accounts/remove") => {
+            respond_with_body(request, aifuel::accounts::api::remove)
+        }
+        (&Method::Post, "/api/accounts/add") => {
+            respond_with_body(request, aifuel::accounts::api::add)
+        }
         // The sidebar's Quit button. Answer first, then exit on a short
         // delay so the response reaches the browser before the socket dies.
         (&Method::Post, "/api/shutdown") => {
-            respond(request, 200, "{\"ok\":true}", "application/json; charset=utf-8");
+            respond(
+                request,
+                200,
+                "{\"ok\":true}",
+                "application/json; charset=utf-8",
+            );
             thread::spawn(|| {
                 thread::sleep(std::time::Duration::from_millis(120));
                 std::process::exit(0);
@@ -345,6 +365,22 @@ fn handle_remove(mut request: Request) {
         ),
         Err(error) => respond_json(request, 400, &serde_json::json!({ "error": error })),
     }
+}
+
+fn respond_result(request: Request, result: Result<serde_json::Value, String>) {
+    match result {
+        Ok(value) => respond_json(request, 200, &value),
+        Err(error) => respond_json(request, 400, &serde_json::json!({ "error": error })),
+    }
+}
+
+/// Decode a JSON mutation body, run `handle` on it and answer its result.
+fn respond_with_body<T: serde::de::DeserializeOwned>(
+    mut request: Request,
+    handle: impl FnOnce(T) -> Result<serde_json::Value, String>,
+) {
+    let result = read_json_body(&mut request).and_then(handle);
+    respond_result(request, result);
 }
 
 /// Decode a JSON mutation body. Requiring `application/json` is part of the
