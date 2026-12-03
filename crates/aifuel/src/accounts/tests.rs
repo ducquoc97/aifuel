@@ -1,4 +1,3 @@
-use super::auto::{Decision, decide};
 use super::ops::{import_file, snapshot_default};
 use super::quota::{AccountView, Candidate, pick_best};
 use super::run::{Session, choose, leading_options, stop};
@@ -15,7 +14,7 @@ use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 /// A scratch home + config pair under target/, never the real ones.
-fn scratch() -> Store {
+pub(super) fn scratch() -> Store {
     static NEXT: AtomicU32 = AtomicU32::new(0);
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("../../target/account-tests")
@@ -29,7 +28,7 @@ fn scratch() -> Store {
     Store::new(root.join("home"), root.join("config/aifuel"))
 }
 
-fn write_claude_login(store: &Store, uuid: &str, email: &str, token: &str) {
+pub(super) fn write_claude_login(store: &Store, uuid: &str, email: &str, token: &str) {
     let home = store.home();
     fs::create_dir_all(home.join(".claude")).unwrap();
     fs::write(
@@ -186,7 +185,7 @@ fn run_sets_profile_env_links_shared_items_and_refuses_the_active_account() {
     assert!(store.home().join(".codex/sessions").is_dir());
 }
 
-fn window(remaining: f64, resets_at: f64) -> QuotaWindow {
+pub(super) fn window(remaining: f64, resets_at: f64) -> QuotaWindow {
     QuotaWindow::new(
         "w",
         "5h",
@@ -196,7 +195,7 @@ fn window(remaining: f64, resets_at: f64) -> QuotaWindow {
     )
 }
 
-fn view(id: &str, active: bool, ok: bool, windows: Vec<QuotaWindow>) -> AccountView {
+pub(super) fn view(id: &str, active: bool, ok: bool, windows: Vec<QuotaWindow>) -> AccountView {
     AccountView {
         provider: Provider::Claude,
         id: id.to_owned(),
@@ -207,6 +206,7 @@ fn view(id: &str, active: bool, ok: bool, windows: Vec<QuotaWindow>) -> AccountV
         detail: None,
         windows,
         reset_credits: None,
+        backing_off: false,
     }
 }
 
@@ -237,35 +237,6 @@ fn best_account_has_most_headroom_on_its_tightest_window_then_soonest_reset() {
         Some("b".into())
     );
     assert_eq!(pick(&[]), None);
-}
-
-#[test]
-fn auto_switches_only_past_threshold_to_a_usable_better_account() {
-    let tight = vec![window(40.0, 5.0), window(5.0, 9.0)];
-    let views = vec![
-        view("active", true, true, tight.clone()),
-        view("broken", false, false, vec![window(100.0, 1.0)]),
-        view(
-            "ok",
-            false,
-            true,
-            vec![window(70.0, 2.0), window(80.0, 3.0)],
-        ),
-    ];
-    assert_eq!(
-        decide(&views, Provider::Claude, 90.0),
-        Decision::Switch("ok".into())
-    );
-    assert_eq!(decide(&views, Provider::Claude, 99.0), Decision::Stay);
-
-    let only_worse = vec![
-        view("active", true, true, tight),
-        view("low", false, true, vec![window(2.0, 1.0)]),
-    ];
-    assert_eq!(
-        decide(&only_worse, Provider::Claude, 90.0),
-        Decision::NoBetterAccount
-    );
 }
 
 #[test]

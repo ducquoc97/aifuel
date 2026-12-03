@@ -96,8 +96,18 @@ impl Store {
             .iter_mut()
             .find(|other| other.provider == account.provider && other.id == account.id)
             .expect("resolved account is in the index");
-        entry.id = new;
+        entry.id = new.clone();
         let renamed = entry.clone();
+        if let Some(pool) = index
+            .settings
+            .auto
+            .get_mut(&account.provider)
+            .and_then(|rotation| rotation.pool.as_mut())
+        {
+            for member in pool.iter_mut().filter(|member| **member == account.id) {
+                member.clone_from(&new);
+            }
+        }
         if let Err(error) = self.save(&index) {
             let _ = fs::rename(&to, &from);
             return Err(error);

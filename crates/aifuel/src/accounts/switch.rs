@@ -21,6 +21,15 @@ pub struct SwitchReport {
 /// the profile must hold the latest grant or the account would be locked out.
 pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
     let _lock = store.lock()?;
+    switch_locked(store, provider, id)
+}
+
+/// `switch` for a caller that already holds the store lock.
+pub(super) fn switch_locked(
+    store: &Store,
+    provider: Provider,
+    id: &str,
+) -> Result<SwitchReport, String> {
     let target = store.find(provider, id)?;
     let target_login = store.read_profile(&target)?;
     let spec = provider.spec();
