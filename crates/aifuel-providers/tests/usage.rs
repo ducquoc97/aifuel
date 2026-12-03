@@ -4,8 +4,10 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 static NEXT_TEST_HOME_ID: AtomicU64 = AtomicU64::new(0);
 
@@ -128,6 +130,175 @@ async fn claude_collection_normalizes_usage_windows() {
 
     assert_eq!(report.providers[0].key, ProviderKey::Claude);
     assert_eq!(report.providers[0].windows[0].remaining_percent, Some(75.0));
+}
+
+const USAGE_BODY: &str = r#"{"five_hour":{"utilization":25,"resets_at":1893456000}}"#;
+
+/// Answers each request with the next scripted `(status line, extra header,
+/// body)`, repeating the last one, and counts the requests it receives.
+fn start_scripted_server(
+    script: Vec<(&'static str, &'static str, &'static str)>,
+) -> (String, Arc<AtomicUsize>) {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("fixture server should bind");
+    let address = listener.local_addr().expect("fixture address");
+    let hits = Arc::new(AtomicUsize::new(0));
+    let counter = Arc::clone(&hits);
+    thread::spawn(move || {
+        for stream in listener.incoming().flatten() {
+            let index = counter.fetch_add(1, Ordering::SeqCst).min(script.len() - 1);
+            let (status, header, body) = script[index];
+            let mut stream = stream;
+            let mut buffer = [0; 2048];
+            let _ = stream.read(&mut buffer);
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nContent-Type: application/json\r\n{header}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (format!("http://{address}/"), hits)
+}
+
+fn claude_home(config: Option<String>) -> TestHome {
+    let home = TestHome::new();
+    fs::create_dir_all(home.path.join(".claude")).expect("Claude directory should exist");
+    fs::write(
+        home.path.join(".claude/.credentials.json"),
+        r#"{"accessToken":"test-token"}"#,
+    )
+    .expect("Claude credentials should exist");
+    if let Some(config) = config {
+        fs::write(home.path.join(".claude.json"), config).expect("Claude config should exist");
+    }
+    home
+}
+
+fn claude_monitoring(
+    home: &TestHome,
+    endpoint: String,
+    min_interval: Duration,
+) -> ProviderMonitoring {
+    let config = CollectionConfig {
+        claude_usage_url: endpoint,
+        claude_usage_min_interval: min_interval,
+        ..CollectionConfig::default()
+    };
+    ProviderMonitoring::new(&home.path, config).expect("provider monitoring should initialize")
+}
+
+fn unix_now() -> f64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .expect("clock after epoch")
+        .as_secs_f64()
+}
+
+// Status collection, the accounts view and supervisors all probe the same
+// credential at once; they must share one upstream call or Anthropic 429s.
+#[tokio::test]
+async fn claude_concurrent_collections_share_one_upstream_call() {
+    let home = claude_home(None);
+    let (endpoint, hits) = start_scripted_server(vec![("200 OK", "", USAGE_BODY)]);
+    let monitoring = claude_monitoring(&home, endpoint, Duration::from_secs(60));
+    let credentials = home.path.join(".claude/.credentials.json");
+
+    let results =
+        futures_util::future::join_all((0..5).map(|_| monitoring.collect_claude_at(&credentials)))
+            .await;
+
+    assert!(
+        results
+            .iter()
+            .all(|usage| usage.status == ProviderStatus::Ok)
+    );
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+// A 429 after a good call must keep showing the last quota, not an error.
+#[tokio::test]
+async fn claude_rate_limit_keeps_the_last_good_snapshot() {
+    let home = claude_home(None);
+    let (endpoint, hits) = start_scripted_server(vec![
+        ("200 OK", "", USAGE_BODY),
+        ("429 Too Many Requests", "Retry-After: 120\r\n", "{}"),
+    ]);
+    let monitoring = claude_monitoring(&home, endpoint, Duration::ZERO);
+    let credentials = home.path.join(".claude/.credentials.json");
+
+    let fresh = monitoring.collect_claude_at(&credentials).await;
+    let limited = monitoring.collect_claude_at(&credentials).await;
+    let backed_off = monitoring.collect_claude_at(&credentials).await;
+
+    assert_eq!(limited.status, ProviderStatus::Ok);
+    assert_eq!(limited.windows, fresh.windows);
+    assert!(
+        limited
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("rate limited"))
+    );
+    assert_eq!(backed_off.windows, fresh.windows);
+    // Retry-After is honored: the third call never reached upstream.
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+}
+
+fn cached_config(cached_account: &str, resets: [f64; 2]) -> String {
+    format!(
+        r#"{{"oauthAccount":{{"accountUuid":"acct-1"}},"cachedUsageUtilization":{{"accountUuid":"{cached_account}","fetchedAtMs":{},"utilization":{{"five_hour":{{"utilization":40,"resets_at":{}}},"seven_day":{{"utilization":90,"resets_at":{}}}}}}}}}"#,
+        (unix_now() - 300.0) * 1000.0,
+        resets[0],
+        resets[1],
+    )
+}
+
+// Out of quota, Anthropic answers the usage call with a bare 429. Claude Code
+// caches the same payload in `.claude.json`; show it instead of an error.
+#[tokio::test]
+async fn claude_rate_limit_falls_back_to_claude_codes_cached_usage() {
+    let now = unix_now();
+    let home = claude_home(Some(cached_config("acct-1", [now + 3600.0, now - 60.0])));
+    let (endpoint, hits) =
+        start_scripted_server(vec![("429 Too Many Requests", "Retry-After: 0\r\n", "{}")]);
+    let monitoring = claude_monitoring(&home, endpoint, Duration::from_secs(60));
+    let credentials = home.path.join(".claude/.credentials.json");
+
+    let usage = monitoring.collect_claude_at(&credentials).await;
+    monitoring.collect_claude_at(&credentials).await;
+
+    assert_eq!(usage.status, ProviderStatus::Ok);
+    assert_eq!(usage.source.as_deref(), Some("cache"));
+    assert!(
+        usage
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.starts_with("Cached 5m ago"))
+    );
+    // The weekly window reset since the snapshot, so only the session remains.
+    assert_eq!(usage.windows.len(), 1);
+    assert_eq!(usage.windows[0].remaining_percent, Some(60.0));
+    assert_eq!(hits.load(Ordering::SeqCst), 1);
+}
+
+#[tokio::test]
+async fn claude_rate_limit_ignores_another_accounts_cached_usage() {
+    let now = unix_now();
+    let home = claude_home(Some(cached_config("acct-2", [now + 3600.0, now + 3600.0])));
+    let (endpoint, _) =
+        start_scripted_server(vec![("429 Too Many Requests", "Retry-After: 0\r\n", "{}")]);
+    let monitoring = claude_monitoring(&home, endpoint, Duration::from_secs(60));
+
+    let usage = monitoring
+        .collect_claude_at(&home.path.join(".claude/.credentials.json"))
+        .await;
+
+    assert_eq!(usage.status, ProviderStatus::Error);
+    assert!(
+        usage
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.contains("HTTP 429"))
+    );
 }
 
 // A loose Claude credential snapshot (for example `.credentials_mxm.json`)

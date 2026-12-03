@@ -56,7 +56,7 @@ function AccountRow({
           </Button>
         </span>
       </div>
-      {a.detail && !a.windows.length && (
+      {a.detail && (
         <div className="mt-2 text-[13px] text-ink-48">{a.detail}</div>
       )}
       {a.windows.length > 0 && <hr className="my-3 h-px border-none bg-hairline" />}

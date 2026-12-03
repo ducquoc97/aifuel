@@ -15,6 +15,9 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone)]
 pub struct CollectionConfig {
     pub claude_usage_url: String,
+    /// Shortest gap between upstream calls for one Claude credential; calls
+    /// inside it share the previous result.
+    pub claude_usage_min_interval: Duration,
     /// The OAuth profile endpoint naming the account behind a Claude token.
     pub claude_profile_url: String,
     /// The claude.ai web-session organizations endpoint. The `claude-web`
@@ -35,6 +38,7 @@ impl Default for CollectionConfig {
     fn default() -> Self {
         Self {
             claude_usage_url: "https://api.anthropic.com/api/oauth/usage".to_owned(),
+            claude_usage_min_interval: Duration::from_secs(60),
             claude_profile_url: "https://api.anthropic.com/api/oauth/profile".to_owned(),
             claude_web_usage_url: "https://claude.ai/api/organizations".to_owned(),
             codex_usage_url: "https://chatgpt.com/backend-api/codex/usage".to_owned(),

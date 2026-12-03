@@ -1,15 +1,17 @@
 use super::{CatalogProvider, MonitoringFuture, ProviderMonitoring};
 use crate::usage_helpers::{
-    credentials_expired, deep_find, percent, read_json, response_json, timestamp, value_string,
-    with_reauth_hint,
+    credentials_expired, deep_find, percent, read_json, response_json, timestamp, unix_timestamp,
+    value_string, with_reauth_hint,
 };
-use aifuel_core::{ProviderKey, ProviderUsage, QuotaWindow};
+use aifuel_core::{ProviderKey, ProviderStatus, ProviderUsage, QuotaWindow};
 use serde_json::Value;
 use std::path::Path;
+use std::time::Duration;
 
 mod agent_run;
 pub(crate) use agent_run::ADAPTER as AGENT_RUN_ADAPTER;
 mod registration;
+mod usage_cache;
 pub(crate) use registration::ADAPTER as MCP_REGISTRATION_ADAPTER;
 
 pub static DEFINITION: CatalogProvider =
@@ -80,6 +82,20 @@ pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> Pro
     else {
         return ProviderUsage::error(ProviderKey::Claude, "No access token in credentials");
     };
+    usage_cache::collect(
+        &service.config.claude_usage_url,
+        token,
+        service.config.claude_usage_min_interval,
+        || fetch_usage(service, token, path),
+    )
+    .await
+}
+
+async fn fetch_usage(
+    service: &ProviderMonitoring,
+    token: &str,
+    credentials: &Path,
+) -> usage_cache::Fetched {
     let response = match service
         .client
         .get(&service.config.claude_usage_url)
@@ -91,14 +107,72 @@ pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> Pro
         .await
     {
         Ok(response) => response,
-        Err(error) => return ProviderUsage::error(ProviderKey::Claude, error.to_string()),
+        Err(error) => {
+            return usage_cache::Fetched::Usage(ProviderUsage::error(
+                ProviderKey::Claude,
+                error.to_string(),
+            ));
+        }
     };
+    if response.status() == reqwest::StatusCode::TOO_MANY_REQUESTS {
+        let retry_after = response
+            .headers()
+            .get(reqwest::header::RETRY_AFTER)
+            .and_then(|value| value.to_str().ok())
+            .and_then(|value| value.trim().parse::<u64>().ok())
+            .map(Duration::from_secs);
+        return usage_cache::Fetched::RateLimited(retry_after, local_snapshot(credentials));
+    }
     let data = match response_json(response).await {
         Ok(data) => data,
         Err(error) => {
-            return ProviderUsage::error(ProviderKey::Claude, with_reauth_hint(&error, "claude"));
+            return usage_cache::Fetched::Usage(ProviderUsage::error(
+                ProviderKey::Claude,
+                with_reauth_hint(&error, "claude"),
+            ));
         }
     };
+    usage_cache::Fetched::Usage(parse_usage(&data))
+}
+
+/// The usage Claude Code last cached in the `.claude.json` beside
+/// `credentials`, when it belongs to the same account. Read-only: the file is
+/// never written. Windows whose reset time has passed are dropped, because
+/// their cached utilization no longer holds.
+fn local_snapshot(credentials: &Path) -> Option<(Duration, ProviderUsage)> {
+    let dir = credentials.parent()?;
+    let identity = if dir.file_name().is_some_and(|name| name == ".claude") {
+        dir.parent()?.join(".claude.json")
+    } else {
+        dir.join(".claude.json")
+    };
+    let config = read_json(&identity).ok()?;
+    let cached = config.get("cachedUsageUtilization")?;
+    let account = config.get("oauthAccount")?.get("accountUuid")?;
+    if cached.get("accountUuid") != Some(account) {
+        return None;
+    }
+    let fetched_at = timestamp(cached.get("fetchedAtMs")?)?;
+    let mut utilization = cached.get("utilization")?.clone();
+    let now = unix_timestamp();
+    for window in utilization.as_object_mut()?.values_mut() {
+        let reset = window
+            .as_object()
+            .and_then(|object| object.get("resets_at"))
+            .and_then(timestamp);
+        if reset.is_some_and(|reset| reset <= now) {
+            *window = Value::Null;
+        }
+    }
+    let mut usage = parse_usage(&utilization);
+    if usage.status != ProviderStatus::Ok {
+        return None;
+    }
+    usage.source = Some("cache".to_owned());
+    Some((Duration::from_secs_f64((now - fetched_at).max(0.0)), usage))
+}
+
+fn parse_usage(data: &Value) -> ProviderUsage {
     let mut windows = Vec::new();
     let claims = [
         ("five_hour", "Current session", "5h"),
@@ -139,6 +213,6 @@ pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> Pro
         );
     }
     let mut result = ProviderUsage::success(ProviderKey::Claude, windows);
-    result.plan = deep_find(&data, &["plan", "subscription", "tier"]).and_then(value_string);
+    result.plan = deep_find(data, &["plan", "subscription", "tier"]).and_then(value_string);
     result
 }
