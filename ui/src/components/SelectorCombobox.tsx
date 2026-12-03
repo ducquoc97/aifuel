@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Monogram } from "@/components/Monogram";
 import {
   refreshCatalog,
@@ -172,6 +173,8 @@ export function SelectorCombobox({
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState("");
   const wrapRef = useRef<HTMLDivElement>(null);
+  const popRef = useRef<HTMLDivElement>(null);
+  const [pos, setPos] = useState<{ top: number; left: number } | null>(null);
   const inputRef = useRef<HTMLInputElement>(null);
 
   const rows = useMemo(() => buildRows(entries, integrations, scope, query), [entries, integrations, scope, query]);
@@ -186,7 +189,9 @@ export function SelectorCombobox({
 
   useEffect(() => {
     const onDoc = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) close();
+      const t = e.target as Node;
+      if (wrapRef.current?.contains(t) || popRef.current?.contains(t)) return;
+      close();
     };
     document.addEventListener("mousedown", onDoc);
     return () => document.removeEventListener("mousedown", onDoc);
@@ -246,6 +251,12 @@ export function SelectorCombobox({
         disabled={disabled}
         onClick={() => {
           onInteract?.();
+          const r = wrapRef.current?.getBoundingClientRect();
+          if (r) {
+            const left = Math.max(8, Math.min(r.left, window.innerWidth - 348));
+            const top = r.bottom + 4 + 360 > window.innerHeight ? Math.max(8, r.top - 4 - 360) : r.bottom + 4;
+            setPos({ top, left });
+          }
           setOpen((o) => !o);
         }}
         className="flex w-full items-center gap-1.5 rounded-lg border-[0.5px] border-line bg-pearl px-2.5 py-[7px] text-left font-mono text-xs text-ink focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/15 disabled:opacity-55"
@@ -256,8 +267,11 @@ export function SelectorCombobox({
         </span>
         <span aria-hidden className="text-ink-ter">▾</span>
       </button>
-      {open && (
-        <div className="absolute z-30 mt-1 w-[340px] max-w-[90vw] rounded-lg border-[0.5px] border-line bg-canvas shadow-[var(--shadow-pop)]">
+      {open && pos && createPortal(
+        <div
+          ref={popRef}
+          style={{ top: pos.top, left: pos.left }}
+          className="fixed z-50 w-[340px] max-w-[90vw] rounded-lg border-[0.5px] border-line bg-canvas shadow-[var(--shadow-pop)]">
           <div className="flex items-center gap-1.5 border-b-[0.5px] border-line p-1.5">
             {scope && (
               <button
@@ -366,7 +380,8 @@ export function SelectorCombobox({
               {status}
             </div>
           )}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   );
