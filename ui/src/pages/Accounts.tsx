@@ -104,6 +104,7 @@ export default function Accounts() {
   const [accounts, setAccounts] = useState<AccountView[] | null>(null);
   const [usage, setUsage] = useState<UsageProvider[]>([]);
   const [busy, setBusy] = useState(false);
+  const [adding, setAdding] = useState<Multi | null>(null);
   const [pendingReset, setPendingReset] = useState<AccountView | null>(null);
   const [refreshing, setRefreshing] = useState<RefreshState>({ loading: false, until: 0 });
   const [now, setNow] = useState(() => Date.now());
@@ -163,8 +164,9 @@ export default function Accounts() {
   };
 
   const snapshot = (provider: Multi) =>
-    run("/api/accounts/add", { provider }, (r: { label: string }) => {
-      toast.success(`Saved ${mask(r.label)}.`);
+    run("/api/accounts/add", { provider }, (r: { label: string; outcome?: string }) => {
+      setAdding(null);
+      toast.success(r.outcome === "Refreshed" ? `${mask(r.label)} is already saved.` : `Saved ${mask(r.label)}.`);
       load();
     });
 
@@ -237,9 +239,9 @@ export default function Accounts() {
                     variant="ghost"
                     size="sm"
                     disabled={busy}
-                    onClick={() => snapshot(provider)}
-                    aria-label={`Add current ${PROVIDER_TITLE[provider]} login`}
-                    title="Save the current CLI login as an account"
+                    onClick={() => setAdding(provider)}
+                    aria-label={`Add ${PROVIDER_TITLE[provider]} account`}
+                    title="Add an account"
                   >
                     <Plus />
                     Add
@@ -262,6 +264,21 @@ export default function Accounts() {
             </Region>
           );
         })}
+      {adding && (
+        <ConfirmDialog
+          title={`Add a ${PROVIDER_TITLE[adding]} account`}
+          confirmLabel="Save current login"
+          busy={busy}
+          onConfirm={() => snapshot(adding)}
+          onCancel={() => setAdding(null)}
+        >
+          <p>Sign in to the new account in a terminal, then save it here:</p>
+          <code className="mt-2 block select-all rounded-lg bg-ink/[0.06] px-3 py-2 font-mono text-xs text-ink">
+            aifuel account add {adding} --login
+          </code>
+          <p className="mt-3">Already signed in with it in the CLI? Save the current login instead.</p>
+        </ConfirmDialog>
+      )}
       {pendingReset && (
         <ConfirmDialog
           title={`Use 1 reset on ${mask(pendingReset.label)}?`}

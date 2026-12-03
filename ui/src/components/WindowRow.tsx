@@ -52,7 +52,7 @@ export function WindowRow({ w, urgent = false }: { w: AccountWindow; urgent?: bo
         aria-valuemax={100}
         aria-label={`${w.label} remaining`}
       >
-        <div className="h-full rounded-full bg-ink/40 transition-[width] duration-500" style={{ width: `${width}%` }} />
+        <div className={cn("h-full rounded-full transition-[width] duration-500", low ? "bg-err" : "bg-ink/30")} style={{ width: `${width}%` }} />
       </div>
     </div>
   );

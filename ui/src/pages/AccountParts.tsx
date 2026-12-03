@@ -106,17 +106,20 @@ function ActiveMark({ suffix }: { suffix?: string }) {
 
 // Banked Codex usage-limit resets, as one muted line. A reset restores every
 // covered allowance below 100% and is consumed, so "Use reset" only appears
-// once one is below 80%; until then the note says so in plain text.
+// once one is below 80%; the expiry and that condition live in the tooltip.
 function ResetNote({ a, busy, onUseReset }: { a: AccountView; busy: boolean; onUseReset: () => void }) {
   const rc = a.reset_credits;
   if (a.provider !== "codex" || !rc || rc.available_count < 1) return null;
   const expires = rc.credits.map((c) => c.expires_at).filter((t): t is number => !!t);
   const soonest = expires.length ? Math.min(...expires) : null;
+  const eligible = needsReset(a.windows);
+  const tip = [soonest && `Expires ${fmtDate(soonest)}`, !eligible && "Usable when a limit drops below 80%"]
+    .filter(Boolean)
+    .join(". ");
   return (
-    <div data-testid="reset-note" className="mt-1 text-xs text-ink-48">
-      {rc.available_count} reset{rc.available_count === 1 ? "" : "s"} available
-      {soonest && <> · expires {fmtDate(soonest)}</>}
-      {needsReset(a.windows) ? (
+    <div data-testid="reset-note" className="mt-1 text-xs text-ink-48" title={tip || undefined}>
+      {rc.available_count} reset{rc.available_count === 1 ? "" : "s"}
+      {eligible && (
         <>
           {" · "}
           <button
@@ -128,8 +131,6 @@ function ResetNote({ a, busy, onUseReset }: { a: AccountView; busy: boolean; onU
             Use reset
           </button>
         </>
-      ) : (
-        <> · usable when a limit drops below 80%</>
       )}
     </div>
   );
