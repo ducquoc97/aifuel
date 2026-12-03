@@ -14,8 +14,8 @@ const buttonVariants = cva(
         danger: "text-err bg-err-tint hover:bg-err/15",
       },
       size: {
-        default: "px-3.5 py-[7px]",
-        sm: "px-3 py-1 text-xs",
+        default: "h-8 px-3.5",
+        sm: "h-7 px-3 text-xs",
         icon: "size-7 rounded-lg p-0",
       },
     },

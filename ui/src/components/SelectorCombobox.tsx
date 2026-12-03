@@ -155,6 +155,8 @@ export function SelectorCombobox({
   integrations,
   stack,
   disabled,
+  placeholder = "integration / model…",
+  compact,
   onPick,
   onInteract,
 }: {
@@ -164,6 +166,8 @@ export function SelectorCombobox({
   integrations: string[];
   stack?: boolean;
   disabled?: boolean;
+  placeholder?: string;
+  compact?: boolean;
   onPick: (patch: PickPatch) => void;
   onInteract?: () => void;
 }) {
@@ -244,7 +248,7 @@ export function SelectorCombobox({
 
   let selectableIndex = -1;
   return (
-    <div ref={wrapRef} className={cn("relative min-w-0", stack ? "w-full" : "w-[300px] max-w-full")}>
+    <div ref={wrapRef} className={cn("relative min-w-0", stack ? "w-full" : compact ? "w-[200px] max-w-full" : "w-[300px] max-w-full")}>
       <button
         type="button"
         aria-label="Model selector"
@@ -261,11 +265,11 @@ export function SelectorCombobox({
           }
           setOpen((o) => !o);
         }}
-        className="flex w-full items-center gap-1.5 rounded-lg border-[0.5px] border-line bg-pearl px-2.5 py-[7px] text-left font-mono text-xs text-ink focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/15 disabled:opacity-55"
+        className="flex h-8 w-full items-center gap-1.5 rounded-lg border-[0.5px] border-line bg-pearl px-2.5 text-left font-mono text-xs text-ink focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/15 disabled:opacity-55"
       >
         {agent && !raw && <Monogram name={agent} size="inline" />}
         <span className={cn("min-w-0 flex-1 truncate", !label && "text-ink-ter")}>
-          {label || "integration / model…"}
+          {label || placeholder}
         </span>
         <span aria-hidden className="text-ink-ter">▾</span>
       </button>

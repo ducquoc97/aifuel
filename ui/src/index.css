@@ -170,6 +170,9 @@
   --color-pearl: var(--pearl);
   --color-line: var(--line);
   --color-hairline: var(--hairline);
+  --color-fill-2: var(--fill-2);
+  --color-fill-3: var(--fill-3);
+  --color-fill-4: var(--fill-4);
   --color-ok: var(--ok);
   --color-warn: var(--warn);
   --color-err: var(--err);
