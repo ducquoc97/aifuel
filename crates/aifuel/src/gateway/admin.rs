@@ -41,7 +41,7 @@ pub(crate) fn handle(request: Request, gateway: &Gateway) {
         }
         (&Method::Get, "/api/gateway/models") => {
             let mut list = super::models::list(gateway);
-            list["cache"] = super::model_cache::summary();
+            list["cache"] = super::model::cache::summary();
             respond_json(request, 200, &list)
         }
         (&Method::Post, "/api/gateway/models/refresh") => refresh_models(request),
@@ -62,7 +62,7 @@ fn refresh_models(mut request: Request) {
         Ok(body) => body,
         Err(error) => return respond_admin_error(request, 400, &error),
     };
-    match super::model_refresh::refresh(body.integration.as_deref()) {
+    match super::model::refresh::refresh(body.integration.as_deref()) {
         Ok(results) => respond_json(request, 200, &json!({"results": results})),
         Err(error) => respond_admin_error(request, 400, &error),
     }

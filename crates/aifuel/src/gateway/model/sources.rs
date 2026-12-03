@@ -2,7 +2,7 @@
 //! functions over already-fetched bodies so every shape is testable from
 //! a fixture without network.
 
-use super::route_config::DeclaredModel;
+use crate::gateway::route_config::DeclaredModel;
 use aifuel_providers::ProviderCatalogModel;
 use serde_json::Value;
 use std::collections::BTreeSet;

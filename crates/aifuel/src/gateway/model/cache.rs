@@ -6,7 +6,7 @@
 //! malformed file reads as an empty cache so the model list cannot break
 //! over it.
 
-use super::route_config::DeclaredModel;
+use crate::gateway::route_config::DeclaredModel;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 use std::fs;
@@ -190,7 +190,7 @@ mod tests {
         assert_eq!(layered["codex"][0].efforts(), ["high"]);
         assert!(layered["codex"][1].discovered());
 
-        let merged = super::super::route_config::merge_declared(layered, user);
+        let merged = crate::gateway::route_config::merge_declared(layered, user);
         let b = merged["codex"].iter().find(|m| m.id() == "b").unwrap();
         assert!(!b.discovered(), "the user declaration wins over the cache");
         assert_eq!(merged["codex"].len(), 2);

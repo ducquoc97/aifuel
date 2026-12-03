@@ -162,9 +162,9 @@ pub(crate) fn declared_models() -> BTreeMap<String, Vec<DeclaredModel>> {
         .and_then(|path| load(&path))
         .map(|table| table.models)
         .unwrap_or_default();
-    let cache = super::model_cache::load_default();
+    let cache = super::model::cache::load_default();
     merge_declared(
-        super::model_cache::overlay(builtin_models().clone(), &cache),
+        super::model::cache::overlay(builtin_models().clone(), &cache),
         user,
     )
 }

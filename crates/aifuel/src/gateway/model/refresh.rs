@@ -6,9 +6,9 @@
 //! config file, or a `GET /models` listing. Nothing in this module sends a
 //! prompt or a completion.
 
-use super::model_cache::{self, Cache, Entry};
-use super::model_sources;
-use super::route_config::DeclaredModel;
+use super::cache::{self, Cache, Entry};
+use crate::gateway::route_config::DeclaredModel;
+use super::sources;
 use aifuel_core::{AuthBinding, ExecutionConfig, KeyDelivery, WireApi};
 use aifuel_providers::ForwardOutcome;
 use serde::Serialize;
@@ -94,10 +94,10 @@ pub fn refresh(only: Option<&str>) -> Result<Vec<RefreshResult>, String> {
         return Err(format!("unknown integration {only:?}"));
     }
 
-    let path = model_cache::path()?;
-    let mut cache = model_cache::load(&path);
+    let path = cache::path()?;
+    let mut cache = cache::load(&path);
     let results = apply(&mut cache, fetched, now());
-    model_cache::save(&path, &cache)?;
+    cache::save(&path, &cache)?;
     Ok(results)
 }
 
@@ -138,7 +138,7 @@ async fn fetch_harness(family: &str) -> Fetched {
             let listed = aifuel_providers::codex_listed_models().await?;
             Ok((
                 "codex debug models --bundled".to_owned(),
-                model_sources::from_codex(listed),
+                sources::from_codex(listed),
             ))
         }
         "claude" => {
@@ -148,14 +148,14 @@ async fn fetch_harness(family: &str) -> Fetched {
                 .and_then(|text| serde_json::from_str::<Value>(&text).ok());
             Ok((
                 "claude aliases + ~/.claude.json".to_owned(),
-                model_sources::from_claude(config.as_ref()),
+                sources::from_claude(config.as_ref()),
             ))
         }
         _ => {
             let body = aifuel_providers::copilot_list_models().await?;
             Ok((
                 "GET {copilot api}/models".to_owned(),
-                model_sources::parse_listing(&body)?,
+                sources::parse_listing(&body)?,
             ))
         }
     }
@@ -187,7 +187,7 @@ async fn fetch_api_key(
         ForwardOutcome::Answered { status, body, .. } if (200..300).contains(&status) => {
             let body: Value = serde_json::from_slice(&body)
                 .map_err(|error| format!("the /models response is not JSON: {error}"))?;
-            Ok((source, model_sources::parse_listing(&body)?))
+            Ok((source, sources::parse_listing(&body)?))
         }
         ForwardOutcome::Answered { status, .. } => Err(match status {
             401 | 403 => format!("HTTP {status} - the API key was rejected"),
@@ -244,16 +244,14 @@ pub fn import(source: Option<&str>) -> Result<Vec<RefreshResult>, String> {
         if !id.ends_with(":api-key") {
             continue;
         }
-        if let Some(models) =
-            model_sources::from_models_dev(&catalog, descriptor.provider().as_str())
-        {
+        if let Some(models) = sources::from_models_dev(&catalog, descriptor.provider().as_str()) {
             fetched.push((id.to_owned(), Ok(("models.dev import".to_owned(), models))));
         }
     }
-    let path = model_cache::path()?;
-    let mut cache = model_cache::load(&path);
+    let path = cache::path()?;
+    let mut cache = cache::load(&path);
     let results = apply(&mut cache, fetched, now());
-    model_cache::save(&path, &cache)?;
+    cache::save(&path, &cache)?;
     Ok(results)
 }
 
