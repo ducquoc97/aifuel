@@ -4,8 +4,6 @@ import { Search } from "lucide-react";
 import { Input } from "@/components/ui/input";
 import { apiGet } from "@/lib/api";
 import { fmtTime, relTime } from "@/lib/format";
-import { Badge } from "@/components/ui/badge";
-import { Card } from "@/components/ui/card";
 import { Select } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Msg, usePageHeader } from "./shared";
@@ -32,14 +30,8 @@ function logErrorText(entry: LogEntry): string {
   return typeof err === "string" ? err : err.message || JSON.stringify(err);
 }
 
-// 2xx green, 4xx amber, 5xx+ red; anything else stays neutral gray.
-function statusVariant(s?: number) {
-  if (s === undefined) return "default";
-  if (s >= 200 && s < 300) return "ok";
-  if (s >= 400 && s < 500) return "warn";
-  if (s >= 500) return "err";
-  return "default";
-}
+// Only failures (4xx/5xx) are highlighted; everything else stays neutral.
+const isFailure = (s?: number) => s !== undefined && s >= 400;
 
 export default function Logs() {
   const [entries, setEntries] = useState<LogEntry[]>([]);
@@ -103,7 +95,7 @@ export default function Logs() {
           {filter.trim() ? `${shown.length} of ${entries.length}` : entries.length}
         </span>
       </div>
-      <Card className="mt-3.5 overflow-x-auto px-[18px] pb-2.5 pt-1.5">
+      <div className="mt-3.5 overflow-x-auto">
         <Table>
           <TableHeader>
             <TableRow>
@@ -127,7 +119,7 @@ export default function Logs() {
             {shown.map((e, i) => {
               const errTxt = logErrorText(e);
               return (
-                <TableRow key={i}>
+                <TableRow key={i} className="hover:bg-transparent">
                   <TableCell className="whitespace-nowrap font-mono text-xs" title={fmtTime(e.ts_unix)}>
                     {relTime(e.ts_unix)}
                   </TableCell>
@@ -147,21 +139,11 @@ export default function Logs() {
                       <span className="text-ink-ter">-</span>
                     )}
                   </TableCell>
-                  <TableCell>
-                    <span
-                      className={cn(
-                        "inline-block min-w-[34px] rounded-full px-2 py-[3px] text-center text-xs font-semibold tabular-nums",
-                        statusVariant(e.status) === "ok" && "bg-ok-tint text-ok",
-                        statusVariant(e.status) === "warn" && "bg-warn-tint text-warn",
-                        statusVariant(e.status) === "err" && "bg-err-tint text-err",
-                        statusVariant(e.status) === "default" && "bg-ink/[0.04] text-ink-48",
-                      )}
-                    >
-                      {e.status ?? "-"}
-                    </span>
+                  <TableCell className={cn("tabular-nums", isFailure(e.status) ? "font-semibold text-err" : "text-ink-80")}>
+                    {e.status ?? "-"}
                   </TableCell>
-                  <TableCell>
-                    {e.stream ? <Badge variant="info">stream</Badge> : <span className="text-ink-ter">-</span>}
+                  <TableCell className="text-ink-80">
+                    {e.stream ? "stream" : <span className="text-ink-ter">-</span>}
                   </TableCell>
                   <TableCell className="whitespace-nowrap text-right tabular-nums">
                     {e.usage && e.usage.total_tokens != null ? (
@@ -171,7 +153,7 @@ export default function Logs() {
                     )}
                   </TableCell>
                   <TableCell
-                    className="max-w-[260px] truncate text-err"
+                    className="max-w-[260px] truncate text-ink-80"
                     title={errTxt || undefined}
                   >
                     {errTxt || <span className="text-ink-ter">-</span>}
@@ -181,7 +163,7 @@ export default function Logs() {
             })}
           </TableBody>
         </Table>
-      </Card>
+      </div>
       <Msg>{error && <span className="text-err">{error}</span>}</Msg>
     </section>
   );
