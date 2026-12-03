@@ -11,12 +11,12 @@ const PERIOD_LABEL: Record<string, string> = {
 const URGENT_BELOW = 10;
 
 // One quota window: name, percent left, a thin neutral bar and the reset as a
-// live relative time with the absolute time in the tooltip. `urgent` colours
-// the percent red only when the window belongs to the account in use.
+// live relative time with the absolute time in the tooltip. The percent turns
+// red when the window is out, or nearly out on the account in use (`urgent`).
 export function WindowRow({ w, urgent = false }: { w: AccountWindow; urgent?: boolean }) {
   const rem = w.remaining_percent ?? null;
   const width = rem === null ? 0 : Math.max(0, Math.min(100, rem));
-  const low = urgent && rem !== null && rem <= URGENT_BELOW;
+  const low = rem !== null && (rem <= 0 || (urgent && rem <= URGENT_BELOW));
   const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, "");
   const period = w.period !== "unknown" && norm(w.label) !== norm(PERIOD_LABEL[w.period] || w.period) ? PERIOD_LABEL[w.period] || w.period : null;
   const text = () => (w.resets_at ? "resets in " + fmtCountdown(w.resets_at - Date.now() / 1000) : "no reset time");
