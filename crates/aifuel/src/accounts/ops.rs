@@ -1,8 +1,8 @@
 //! Ways an account enters the registry, and shared-item linking for profiles.
 
 use super::fsutil::create_private_dir;
-use super::spec::{Layout, Provider, Shared, Spec, claude_login};
-use super::store::{Account, AddOutcome, Store};
+use super::spec::{Layout, PROVIDERS, Provider, Shared, Spec, claude_login};
+use super::store::{Account, Active, AddOutcome, Store};
 use std::path::Path;
 use std::process::Command;
 
@@ -18,6 +18,54 @@ pub fn snapshot_default(
         .read_login(&spec.default_layout(store.home()))
         .map_err(|error| format!("{error}; sign in with the {} CLI first", spec.name))?;
     store.add_login(provider, &login, id)
+}
+
+/// What `ensure_active_saved` did; warnings never stop the caller.
+#[derive(Default)]
+pub struct AutoSave {
+    pub saved: Vec<Account>,
+    pub warnings: Vec<String>,
+}
+
+fn autosave_enabled() -> bool {
+    std::env::var("AIFUEL_ACCOUNT_AUTOSAVE").map_or(true, |value| value.trim() != "0")
+}
+
+/// Save each provider's default login as an account when it is signed in,
+/// has an identity and matches no saved account. Local files only: no
+/// network, no token refresh. Idempotent, and a no-op when opted out with
+/// `AIFUEL_ACCOUNT_AUTOSAVE=0`.
+pub fn ensure_active_saved(store: &Store) -> AutoSave {
+    let mut report = AutoSave::default();
+    if !autosave_enabled() {
+        return report;
+    }
+    for provider in PROVIDERS {
+        match save_if_unsaved(store, provider) {
+            Ok(Some(account)) => report.saved.push(account),
+            Ok(None) => {}
+            Err(error) => report.warnings.push(format!(
+                "could not save the current {} login: {error}",
+                provider.as_str()
+            )),
+        }
+    }
+    report
+}
+
+fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>, String> {
+    if !matches!(store.active_state(provider)?, Active::Unsaved(_)) {
+        return Ok(None);
+    }
+    let _lock = store.lock()?;
+    let spec = provider.spec();
+    let login = spec.read_login(&spec.default_layout(store.home()))?;
+    if login.identity.is_empty() {
+        return Err("it has no identity".to_owned());
+    }
+    // add_login dedupes by identity, so a concurrent save is only refreshed.
+    let (account, outcome) = store.add_login(provider, &login, None)?;
+    Ok((outcome == AddOutcome::Added).then_some(account))
 }
 
 /// Register a credential snapshot file (Codex `auth.json`, Claude

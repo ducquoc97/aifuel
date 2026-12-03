@@ -56,7 +56,19 @@ fn the_active_account_is_named_even_before_it_is_saved_and_switch_reports_both_s
     );
 
     sign_in(home, "u1", "ann@example.com");
-    let unsaved = aifuel(home, &["account", "current"]);
+    let unsaved = String::from_utf8_lossy(
+        &Command::new(env!("CARGO_BIN_EXE_aifuel"))
+            .env("HOME", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("AIFUEL_ACCOUNT_AUTOSAVE", "0")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .args(["account", "current"])
+            .output()
+            .unwrap()
+            .stdout,
+    )
+    .into_owned();
     assert!(
         unsaved.contains("claude: active = ann@example.com (not saved")
             && unsaved.contains("aifuel account add claude"),
@@ -129,4 +141,106 @@ fn a_failed_save_aborts_the_switch_and_leaves_the_login_untouched() {
         "{error}"
     );
     assert_eq!(fs::read(&credentials).unwrap(), original);
+}
+
+fn sign_in_copilot(home: &Path, user: &str) {
+    fs::create_dir_all(home.join(".copilot")).unwrap();
+    fs::write(
+        home.join(".copilot/config.json"),
+        format!(
+            r#"{{"copilotTokens": {{"https://github.com:{user}": "tok"}},
+"lastLoggedInUser": {{"host": "https://github.com", "login": "{user}"}},
+"loggedInUsers": [{{"host": "https://github.com", "login": "{user}"}}]}}"#
+        ),
+    )
+    .unwrap();
+}
+
+fn profiles(home: &Path, provider: &str) -> Vec<String> {
+    let mut names: Vec<String> = fs::read_dir(home.join(".config/aifuel/accounts").join(provider))
+        .map(|entries| {
+            entries
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .collect()
+        })
+        .unwrap_or_default();
+    names.sort();
+    names
+}
+
+#[test]
+fn listing_saves_an_unsaved_claude_login_once() {
+    let directory = TestDirectory::new("account-autosave-claude");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+
+    let first = run(home, &["account", "list", "--json"]);
+    assert!(first.status.success());
+    assert!(
+        String::from_utf8_lossy(&first.stderr).contains("Saved the current claude login as ann"),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert_eq!(profiles(home, "claude"), ["ann"]);
+
+    let second = run(home, &["account", "list", "--json"]);
+    assert!(!String::from_utf8_lossy(&second.stderr).contains("Saved"));
+    assert_eq!(profiles(home, "claude"), ["ann"]);
+}
+
+#[test]
+fn current_saves_an_unsaved_copilot_login_once() {
+    let directory = TestDirectory::new("account-autosave-copilot");
+    let home = directory.path();
+    sign_in_copilot(home, "quoc-emotiv");
+
+    let first = run(home, &["account", "current", "copilot"]);
+    assert!(first.status.success());
+    assert!(
+        String::from_utf8_lossy(&first.stderr).contains("Saved the current copilot login as"),
+        "{}",
+        String::from_utf8_lossy(&first.stderr)
+    );
+    assert_eq!(profiles(home, "copilot").len(), 1);
+    assert!(
+        String::from_utf8_lossy(&first.stdout).contains("copilot: active = ")
+            && !String::from_utf8_lossy(&first.stdout).contains("not saved")
+    );
+
+    let second = run(home, &["account", "current", "copilot"]);
+    assert!(!String::from_utf8_lossy(&second.stderr).contains("Saved"));
+    assert_eq!(profiles(home, "copilot").len(), 1);
+}
+
+#[test]
+fn the_opt_out_variable_keeps_the_login_unsaved() {
+    let directory = TestDirectory::new("account-autosave-optout");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+
+    let output = Command::new(env!("CARGO_BIN_EXE_aifuel"))
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("AIFUEL_ACCOUNT_AUTOSAVE", "0")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .args(["account", "current", "claude"])
+        .output()
+        .unwrap();
+    assert!(String::from_utf8_lossy(&output.stdout).contains("not saved"));
+    assert!(profiles(home, "claude").is_empty());
+}
+
+#[test]
+fn a_failed_autosave_warns_and_the_list_still_prints() {
+    let directory = TestDirectory::new("account-autosave-fails");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    fs::create_dir_all(home.join(".config/aifuel/accounts/claude")).unwrap();
+    fs::write(home.join(".config/aifuel/accounts/claude/ann"), "").unwrap();
+
+    let output = run(home, &["account", "current", "claude"]);
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("could not save the current claude"));
+    assert!(String::from_utf8_lossy(&output.stdout).contains("ann@example.com (not saved"));
 }

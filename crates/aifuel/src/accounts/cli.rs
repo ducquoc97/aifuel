@@ -99,6 +99,7 @@ fn list(args: &[String]) -> Result<u8, String> {
         }
     }
     let store = Store::from_environment()?;
+    autosave(&store);
     let views = runtime()?.block_on(collect_views(&store, None, false))?;
     if json {
         let text = serde_json::to_string_pretty(&serde_json::json!({ "accounts": views }))
@@ -129,6 +130,21 @@ fn list(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+/// Save unsaved default logins, reporting on stderr; never fails the caller.
+pub(super) fn autosave(store: &Store) {
+    let report = ops::ensure_active_saved(store);
+    for account in &report.saved {
+        eprintln!(
+            "Saved the current {} login as {}",
+            account.provider.as_str(),
+            account.id
+        );
+    }
+    for warning in &report.warnings {
+        eprintln!("aifuel: {warning}");
+    }
+}
+
 /// Every provider's default-login state, skipping none (callers filter).
 fn active_states(store: &Store, only: Option<Provider>) -> Result<Vec<(Provider, Active)>, String> {
     PROVIDERS
@@ -157,6 +173,7 @@ fn current(args: &[String]) -> Result<u8, String> {
         _ => return Err("usage: aifuel account current [PROVIDER]".to_owned()),
     };
     let store = Store::from_environment()?;
+    autosave(&store);
     let has_accounts = store.load()?.accounts;
     for (provider, state) in active_states(&store, only)? {
         let known = has_accounts.iter().any(|a| a.provider == provider);

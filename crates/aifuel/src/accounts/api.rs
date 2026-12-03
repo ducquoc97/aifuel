@@ -30,8 +30,17 @@ pub struct AddBody {
 /// Every registered account with its quota. `force` skips the 60s cache.
 pub async fn list(force: bool) -> Result<Value, String> {
     let store = Store::from_environment()?;
+    let report = ops::ensure_active_saved(&store);
+    if !report.saved.is_empty() {
+        invalidate();
+    }
     let accounts = collect_views(&store, None, !force).await?;
-    Ok(json!({ "accounts": accounts }))
+    let saved: Vec<Value> = report
+        .saved
+        .iter()
+        .map(|account| json!({ "provider": account.provider.as_str(), "id": account.id }))
+        .collect();
+    Ok(json!({ "accounts": accounts, "saved": saved, "warnings": report.warnings }))
 }
 
 pub async fn switch(body: SwitchBody) -> Result<Value, String> {
