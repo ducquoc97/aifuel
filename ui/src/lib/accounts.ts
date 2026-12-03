@@ -45,6 +45,7 @@ export interface AutoEvent {
   from?: string;
   to?: string;
   exhausted?: boolean;
+  next_reset?: number;
 }
 
 export interface AutoRotate {

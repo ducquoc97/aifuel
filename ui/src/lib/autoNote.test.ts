@@ -17,6 +17,8 @@ test("the note counts the pool, or every account when unrestricted", () => {
 test("the note reports exhaustion and tells providers that need it to restart", () => {
   const at = Date.now() / 1000;
   assert.match(autoNote({ ...base, last: { at, exhausted: true } }, 2, id, false), /All accounts out of quota/);
+  const later = autoNote({ ...base, last: { at, exhausted: true, next_reset: at + 5580 } }, 2, id, false);
+  assert.match(later, /out of quota · next reset in 1h 33m$/);
   const moved = autoNote({ ...base, last: { at, from: "a", to: "b" } }, 2, id, true);
   assert.match(moved, /Switched from a to b/);
   assert.match(moved, /Restart/);
