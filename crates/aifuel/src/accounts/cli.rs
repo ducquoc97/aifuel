@@ -342,6 +342,12 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
     };
     let before = store.active_state(provider)?;
     let report = switch::switch(&store, provider, &id)?;
+    if let Some(saved) = &report.saved {
+        println!(
+            "Saved the current login as {} ({}) before switching",
+            saved.id, saved.label
+        );
+    }
     if report.already_active {
         println!(
             "{} is already the default {} login.",
