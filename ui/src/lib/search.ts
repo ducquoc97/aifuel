@@ -76,9 +76,11 @@ export function loadSearchItems(): Promise<SearchItem[]> {
 
 // Every whitespace-separated term must appear; label hits outrank hint
 // hits and prefix hits outrank substring hits.
+const flat = (s: string) => s.toLowerCase().replace(/[\-._/]+/g, "-");
+
 function score(item: SearchItem, terms: string[]): number {
-  const label = item.label.toLowerCase();
-  const hay = `${label} ${(item.hint ?? "").toLowerCase()}`;
+  const label = flat(item.label);
+  const hay = `${label} ${flat(item.hint ?? "")}`;
   let total = 0;
   for (const t of terms) {
     if (!hay.includes(t)) return -1;
@@ -89,7 +91,7 @@ function score(item: SearchItem, terms: string[]): number {
 
 // Grouped, capped results in KIND_ORDER. An empty query lists pages only.
 export function searchItems(items: SearchItem[], query: string): SearchItem[] {
-  const terms = query.toLowerCase().split(/\s+/).filter(Boolean);
+  const terms = query.split(/\s+/).map(flat).filter(Boolean);
   if (!terms.length) return items.filter((i) => i.kind === "Pages");
   const out: SearchItem[] = [];
   for (const kind of KIND_ORDER) {
