@@ -16,6 +16,9 @@ where
     if args.first().map(String::as_str) == Some("model") {
         return aifuel::model_cli::run(&args[1..]);
     }
+    if args.first().map(String::as_str) == Some("models") {
+        return aifuel::models_cli::run(&args[1..]);
+    }
     if args.first().map(String::as_str) == Some("auth") {
         return aifuel::auth_cli::run(&args[1..]);
     }

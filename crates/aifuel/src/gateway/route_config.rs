@@ -65,6 +65,15 @@ pub(crate) enum DeclaredModel {
         efforts: Vec<String>,
         #[serde(default)]
         default_effort: Option<String>,
+        /// Release date (`YYYY-MM-DD`) when the source reports one.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        released: Option<String>,
+        /// Newest-model flag; the picker lists these in its Latest group.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        latest: bool,
+        /// Set on entries a provider listing returned (cache layer).
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        discovered: bool,
     },
 }
 
@@ -95,6 +104,21 @@ impl DeclaredModel {
             DeclaredModel::Id(_) => None,
             DeclaredModel::Full { default_effort, .. } => default_effort.as_deref(),
         }
+    }
+
+    pub(crate) fn released(&self) -> Option<&str> {
+        match self {
+            DeclaredModel::Id(_) => None,
+            DeclaredModel::Full { released, .. } => released.as_deref(),
+        }
+    }
+
+    pub(crate) fn latest(&self) -> bool {
+        matches!(self, DeclaredModel::Full { latest: true, .. })
+    }
+
+    pub(crate) fn discovered(&self) -> bool {
+        matches!(self, DeclaredModel::Full { discovered: true, .. })
     }
 }
 
@@ -129,16 +153,20 @@ fn config_path() -> Result<PathBuf, String> {
 
 /// The `models` map declared in `gateway.json`, re-read per call the
 /// same way `resolve` re-reads routes. The release-shipped defaults in
-/// `builtin_models.json` merge under it - user entries win on the same
-/// model id, so a hand declaration can correct or extend what a release
-/// ships. A missing or malformed file falls back to the bundled list
+/// `builtin_models.json` and the discovered cache merge under it (builtin
+/// < cache < user) - user entries win on the same model id, so a hand
+/// declaration can correct or extend what a release ships. A missing or malformed file falls back to the bundled list
 /// alone - `models::list` must never break over it.
 pub(crate) fn declared_models() -> BTreeMap<String, Vec<DeclaredModel>> {
     let user = config_path()
         .and_then(|path| load(&path))
         .map(|table| table.models)
         .unwrap_or_default();
-    merge_declared(builtin_models().clone(), user)
+    let cache = super::model_cache::load_default();
+    merge_declared(
+        super::model_cache::overlay(builtin_models().clone(), &cache),
+        user,
+    )
 }
 
 /// The default model for an integration: the first declared entry,
@@ -156,7 +184,7 @@ pub(crate) fn default_declared_model(integration: &str) -> Option<String> {
 /// LiteLLM ships its model registry: maintainers update
 /// `builtin_models.json` per release and users never have to declare
 /// the defaults by hand.
-fn builtin_models() -> &'static BTreeMap<String, Vec<DeclaredModel>> {
+pub(crate) fn builtin_models() -> &'static BTreeMap<String, Vec<DeclaredModel>> {
     static BUILTIN: OnceLock<BTreeMap<String, Vec<DeclaredModel>>> = OnceLock::new();
     BUILTIN.get_or_init(|| {
         serde_json::from_str(include_str!("builtin_models.json"))
@@ -166,7 +194,7 @@ fn builtin_models() -> &'static BTreeMap<String, Vec<DeclaredModel>> {
 
 /// User declarations ride over the bundled defaults: an id the user
 /// re-declares replaces that entry in place, new ids append.
-fn merge_declared(
+pub(crate) fn merge_declared(
     mut declared: BTreeMap<String, Vec<DeclaredModel>>,
     user: BTreeMap<String, Vec<DeclaredModel>>,
 ) -> BTreeMap<String, Vec<DeclaredModel>> {

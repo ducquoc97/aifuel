@@ -67,7 +67,13 @@ pub(crate) fn list(gateway: &super::Gateway) -> Value {
                 if let Some(default) = model.default_effort() {
                     entry["default_reasoning"] = json!(default);
                 }
-                entry["verified"] = json!(provider.is_some_and(|provider| {
+                if let Some(released) = model.released() {
+                    entry["released"] = json!(released);
+                }
+                if model.latest() {
+                    entry["latest"] = json!(true);
+                }
+                entry["verified"] = json!(model.discovered() || provider.is_some_and(|provider| {
                     catalog.iter().any(|catalog_model| {
                         catalog_model.provider == provider
                             && catalog_model.model_id == model.id()

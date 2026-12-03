@@ -14,6 +14,7 @@
 //! appears in logs, diagnostics, or errors.
 
 mod credentials;
+mod models;
 
 use crate::agent_execution::ExecutionCapabilities;
 use crate::credentials::{CredentialStore, ManagedCredential};
@@ -26,6 +27,7 @@ use aifuel_core::{
     RunCancellationToken, RunRequest, RunResult,
 };
 use credentials::{copilot_config_token, github_store_token};
+pub use models::list_models;
 use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderMap, HeaderName, HeaderValue};
 use serde_json::Value;
 use std::borrow::Cow;

@@ -8,6 +8,7 @@ pub mod launcher;
 pub mod mcp_catalog;
 mod model_catalog;
 pub mod model_cli;
+pub mod models_cli;
 pub mod profile;
 mod route_planner;
 pub mod run_cli;
