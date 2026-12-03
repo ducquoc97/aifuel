@@ -1,3 +1,4 @@
+import { matchesModel } from "@/lib/modelSearch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Monogram } from "@/components/Monogram";
@@ -66,7 +67,7 @@ export function buildRows(
   const rows: Row[] = [];
   if (scope) {
     const models = modelsOf(entries, scope).filter(
-      (e) => !q || e.id.toLowerCase().includes(q) || (e.label || "").toLowerCase().includes(q),
+      (e) => matchesModel(query, e.id, e.label),
     );
     if (!q) rows.push({ kind: "model", agent: scope, model: "", showAgent: false });
     for (const entry of models.slice(0, MAX_ROWS)) {
@@ -109,8 +110,7 @@ export function buildRows(
   const hits = entries
     .filter(
       (e) =>
-        e.id?.includes("/") &&
-        (e.id.toLowerCase().includes(q) || (e.label || "").toLowerCase().includes(q)),
+        e.id?.includes("/") && matchesModel(query, e.id, e.label),
     )
     .map((e, i) => ({ e, i, p: Number(e.id.toLowerCase().startsWith(q)) }))
     .sort((x, y) => y.p - x.p || byFreshness(x.e, y.e) || x.i - y.i)
