@@ -18,13 +18,7 @@ impl TestHome {
         let suffix = NEXT_TEST_HOME_ID.fetch_add(1, Ordering::Relaxed);
         let path =
             std::env::temp_dir().join(format!("aifuel-usage-test-{}-{suffix}", std::process::id()));
-        fs::create_dir_all(path.join(".gemini/antigravity-cli"))
-            .expect("test home should be creatable");
-        fs::write(
-            path.join(".gemini/antigravity-cli/antigravity-oauth-token"),
-            r#"{"access_token":"test-token"}"#,
-        )
-        .expect("test credentials should be writable");
+        fs::create_dir_all(&path).expect("test home should be creatable");
         Self { path }
     }
 }
@@ -33,45 +27,6 @@ impl Drop for TestHome {
     fn drop(&mut self) {
         let _ = fs::remove_dir_all(&self.path);
     }
-}
-
-fn response_for(mut stream: TcpStream) {
-    let mut request = Vec::new();
-    let mut buffer = [0; 1024];
-    loop {
-        let count = stream
-            .read(&mut buffer)
-            .expect("request should be readable");
-        if count == 0 {
-            break;
-        }
-        request.extend_from_slice(&buffer[..count]);
-        if request.windows(4).any(|window| window == b"\r\n\r\n") {
-            break;
-        }
-    }
-    let request = String::from_utf8_lossy(&request);
-    let path = request
-        .lines()
-        .next()
-        .and_then(|line| line.split_whitespace().nth(1))
-        .unwrap_or("");
-    let body = match path {
-        "/loadCodeAssist" => {
-            r#"{"currentTier":{"id":"free","name":"Free"},"cloudaicompanionProject":"test-project"}"#
-        }
-        "/retrieveUserQuota" => {
-            r#"{"buckets":[{"modelId":"gemini-3-flash","remainingFraction":0.5,"resetTime":"2030-01-01T00:00:00Z"},{"modelId":"tab_completion","remainingFraction":0.9}]}"#
-        }
-        _ => r#"{"error":"not found"}"#,
-    };
-    write!(
-        stream,
-        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
-        body.len(),
-        body
-    )
-    .expect("response should be writable");
 }
 
 fn start_fixed_server(body: &'static str) -> (String, thread::JoinHandle<()>) {
@@ -114,42 +69,39 @@ fn response_with_body(mut stream: TcpStream, body: &str) {
     .expect("response should be writable");
 }
 
+// Antigravity's terms (section 6) forbid third-party software from using its
+// OAuth tokens. A discovered Antigravity must stay visible as an error without
+// aifuel reading or refreshing the token or calling Google's quota API.
 #[tokio::test]
-async fn antigravity_collection_normalizes_live_model_quota() {
+async fn antigravity_is_reported_without_using_its_oauth_token() {
     let home = TestHome::new();
-    let listener = TcpListener::bind("127.0.0.1:0").expect("fixture server should bind");
-    let address = listener
-        .local_addr()
-        .expect("fixture address should be available");
-    let server = thread::spawn(move || {
-        for stream in listener.incoming().take(2) {
-            response_for(stream.expect("fixture connection should open"));
-        }
-    });
+    let token = home
+        .path
+        .join(".gemini/antigravity-cli/antigravity-oauth-token");
+    fs::create_dir_all(token.parent().expect("token has a parent"))
+        .expect("Antigravity directory should exist");
+    let credentials = r#"{"access_token":"test-token","refresh_token":"refresh","expiry_date":1}"#;
+    fs::write(&token, credentials).expect("Antigravity credentials should exist");
 
-    let config = CollectionConfig {
-        gemini_api_url: format!("http://{address}/"),
-        ..CollectionConfig::default()
-    };
-    let monitoring =
-        ProviderMonitoring::new(&home.path, config).expect("provider monitoring should initialize");
+    let monitoring = ProviderMonitoring::new(&home.path, CollectionConfig::default())
+        .expect("provider monitoring should initialize");
     let report = monitoring.collect_status().await;
-    server.join().expect("fixture server should finish");
 
     assert_eq!(report.providers.len(), 1);
-    assert_eq!(report.providers[0].key, ProviderKey::Antigravity);
-    assert_eq!(report.providers[0].status, ProviderStatus::Ok);
-    assert_eq!(report.providers[0].windows[0].label, "gemini-3.5-flash");
-    assert_eq!(report.providers[0].windows[0].remaining_percent, Some(50.0));
-    assert_eq!(report.collection.outcome, Some(CollectionOutcome::Complete));
-    assert!(report.discovery_errors.is_empty());
+    let antigravity = &report.providers[0];
+    assert_eq!(antigravity.key, ProviderKey::Antigravity);
+    assert_eq!(antigravity.status, ProviderStatus::Error);
+    assert!(antigravity.windows.is_empty());
+    assert!(
+        antigravity
+            .detail
+            .as_deref()
+            .is_some_and(|detail| detail.contains("Antigravity's terms"))
+    );
+    assert_eq!(report.collection.outcome, Some(CollectionOutcome::Failed));
     assert_eq!(
-        fs::read_to_string(
-            home.path
-                .join(".gemini/antigravity-cli/antigravity-oauth-token")
-        )
-        .expect("credentials should remain readable"),
-        r#"{"access_token":"test-token"}"#
+        fs::read_to_string(&token).expect("credentials should remain readable"),
+        credentials
     );
 }
 
@@ -239,8 +191,6 @@ async fn codex_collection_normalizes_rate_limit_windows_and_account() {
 #[tokio::test]
 async fn devin_collection_reads_toml_credentials_and_quota_windows() {
     let home = TestHome::new();
-    fs::remove_dir_all(home.path.join(".gemini"))
-        .expect("Antigravity fixture credentials should be removable");
     let (endpoint, server) = start_fixed_server(
         r#"{"userStatus":{"pro":true,"name":"Test User","teamId":"devin-team$account-1","teamsTier":"TEAMS_TIER_DEVIN_PRO","planStatus":{"planInfo":{"planName":"Pro","devinInfo":{"orgId":"org-1","apiUrl":"https://api.devin.ai","accountDisplayName":"Test Org"}},"planStart":"2026-09-25T08:05:10Z","planEnd":"2026-10-25T08:05:10Z","availablePromptCredits":-1,"dailyQuotaRemainingPercent":60,"weeklyQuotaRemainingPercent":40,"overageBalanceMicros":"10000000","dailyQuotaResetAtUnix":"1790409600","weeklyQuotaResetAtUnix":"1790496000"}}}"#,
     );
@@ -297,8 +247,6 @@ async fn devin_collection_reads_toml_credentials_and_quota_windows() {
 #[tokio::test]
 async fn devin_collection_falls_back_to_configured_api_server_url() {
     let home = TestHome::new();
-    fs::remove_dir_all(home.path.join(".gemini"))
-        .expect("Antigravity fixture credentials should be removable");
     let (endpoint, server) = start_fixed_server(
         r#"{"userStatus":{"planStatus":{"planInfo":{"planName":"Pro"},"dailyQuotaRemainingPercent":88,"dailyQuotaResetAtUnix":"1790409600"}}}"#,
     );

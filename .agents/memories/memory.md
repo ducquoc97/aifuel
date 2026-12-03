@@ -3,8 +3,12 @@
 ## Gemini CLI removal (2026-10-07)
 
 - Remove Gemini CLI from the shipped Rust Supported Provider, Agent Integration, MCP Host, and declared integration catalogs.
-- Preserve Antigravity's `.gemini` credential/config paths, Gemini model IDs offered by other integrations, and `AIFUEL_GEMINI_API_URL`, which configures the shared Code Assist endpoint.
+- Preserve Antigravity's `.gemini` config paths (discovery markers) and Gemini model IDs offered by other integrations.
 - Legacy Python code and historical research, specifications, acceptance records, and ADRs remain outside this removal's scope.
+
+## Antigravity quota (2026-12-03)
+
+- Never read, refresh, or send Antigravity OAuth tokens: Antigravity terms §6 forbid third-party use of them. Its quota collector returns an error; `agy` runs and MCP registration stay.
 
 ## Provider discovery
 

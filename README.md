@@ -72,7 +72,7 @@ The same listener already fronts an OpenAI/Anthropic-compatible endpoint (`/v1/c
 | Claude Code | **live** | `~/.claude/.credentials.json` |
 | Codex CLI | **live** | `~/.codex/auth.json` |
 | GitHub Copilot | **live** | `~/.copilot/config.json` |
-| Antigravity CLI | **live** | Code Assist OAuth token |
+| Antigravity CLI | not collected | Antigravity's terms forbid third-party use of its OAuth tokens; check quota inside Antigravity. Runs (`agy`) and MCP setup still work |
 | Devin CLI | **live** | `credentials.toml` key |
 
 `live` = pulled from the provider's own API; a provider that cannot return live usage shows as an error, never a guess. API-key integrations for OpenRouter (`/key` credits), Z.AI (coding-plan quota windows), DeepSeek, and SiliconFlow (account balance) also report live when their key is set. A pinned catalog covers 75 provider IDs and flags documented free tiers (`has_free`/`free_note` in `--json`, `free:` in `aifuel auth list`) - catalog-only entries report as unsupported.
@@ -187,7 +187,7 @@ Each collection (dashboard refresh, `--json`, `--text`, MCP `get_status`) can PO
 `threshold_crossed` fires when a quota window's consumed share reaches `threshold_percent` (default 90); `quota_reset` fires when a window that was over threshold comes back under it - the window reset or quota was replenished. `events` and `threshold_percent` fall back to `defaults`, then to the built-ins. Payloads look like:
 
 ```json
-{ "event": "threshold_crossed", "provider": "antigravity", "provider_name": "Antigravity CLI", "window": "gemini-3.5-flash", "window_period": "unknown", "authoritative": true, "percent_used": 95.0, "percent_remaining": 5.0, "threshold_percent": 90, "reset_at": 1893456000.0, "checked_at": 1790879303.8 }
+{ "event": "threshold_crossed", "provider": "claude", "provider_name": "Claude Code", "window": "Current session", "window_period": "5h", "authoritative": true, "percent_used": 95.0, "percent_remaining": 5.0, "threshold_percent": 90, "reset_at": 1893456000.0, "checked_at": 1790879303.8 }
 ```
 
 `reset_at` and `checked_at` are Unix seconds. Endpoints must use HTTPS, or HTTP only on loopback - the same trust rule as the MCP gateway. Each crossing notifies once per window and threshold; the state lives in `webhook-state.json` so restarts don't re-announce. Delivery is at-most-once with short timeouts, and failures are logged to stderr without affecting collection.

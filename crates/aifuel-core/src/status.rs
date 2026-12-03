@@ -314,32 +314,6 @@ impl StatusReport {
                 ]
             })
             .collect();
-        let models: Vec<StatusModel> = providers
-            .iter()
-            .filter(|provider| provider.key == ProviderKey::Antigravity)
-            .flat_map(|provider| {
-                let quota_pool_id = quota_pool_id(provider);
-                provider.windows.iter().map(move |window| StatusModel {
-                    id: window.label.clone(),
-                    provider_id: provider.key.as_str().to_owned(),
-                    account_id: provider.account_id.clone(),
-                    quota_pool_id: quota_pool_id.clone(),
-                    state: ModelState::Observed,
-                    advertisement: CapabilityState::Unknown,
-                    entitlement: CapabilityState::Unknown,
-                    execution: CapabilityState::Unknown,
-                })
-            })
-            .collect();
-        let entitlements: Vec<StatusEntitlement> = models
-            .iter()
-            .map(|model| StatusEntitlement {
-                provider_id: model.provider_id.clone(),
-                account_id: model.account_id.clone(),
-                model_id: model.id.clone(),
-                state: model.entitlement,
-            })
-            .collect();
         let quota_pools = providers
             .iter()
             .filter(|provider| !provider.windows.is_empty())
@@ -400,8 +374,8 @@ impl StatusReport {
             catalog: Vec::new(),
             accounts,
             capabilities,
-            models,
-            entitlements,
+            models: Vec::new(),
+            entitlements: Vec::new(),
             quota_pools,
             observations,
             discovery_errors,

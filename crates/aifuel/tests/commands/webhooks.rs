@@ -8,12 +8,12 @@ use std::sync::Mutex;
 use std::sync::mpsc::{self, Receiver};
 use std::thread;
 
-use crate::support::{TestDirectory, ai_fuel_config_dir};
+use crate::support::{TestDirectory, ai_fuel_config_dir, seed_claude_authentication};
 
-/// A Code Assist fixture whose `retrieveUserQuota` answers with the
-/// remaining fraction the test currently holds, so one endpoint can walk a
-/// provider across and back under the webhook threshold.
-fn start_quota_fixture(remaining: Arc<Mutex<f64>>) -> String {
+/// A Claude usage fixture answering with the used percentage the test
+/// currently holds, so one endpoint can walk a provider across and back
+/// under the webhook threshold.
+fn start_quota_fixture(used: Arc<Mutex<f64>>) -> String {
     let listener = TcpListener::bind("127.0.0.1:0").expect("fixture should bind loopback");
     let address = listener
         .local_addr()
@@ -35,21 +35,9 @@ fn start_quota_fixture(remaining: Arc<Mutex<f64>>) -> String {
                     break;
                 }
             }
-            let request = String::from_utf8_lossy(&request);
-            let path = request
-                .lines()
-                .next()
-                .and_then(|line| line.split_whitespace().nth(1))
-                .unwrap_or("");
-            let body = if path.ends_with("loadCodeAssist") {
-                r#"{"currentTier":{"id":"free","name":"Free"},"cloudaicompanionProject":"test-project"}"#
-                    .to_owned()
-            } else {
-                let remaining = *remaining.lock().expect("fixture remaining");
-                format!(
-                    r#"{{"buckets":[{{"modelId":"gemini-3-flash","remainingFraction":{remaining},"resetTime":"2030-01-01T00:00:00Z"}}]}}"#
-                )
-            };
+            let used = *used.lock().expect("fixture used percentage");
+            let body =
+                format!(r#"{{"five_hour":{{"used_percentage":{used},"resets_at":1893456000}}}}"#);
             write!(
                 stream,
                 "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
@@ -62,8 +50,8 @@ fn start_quota_fixture(remaining: Arc<Mutex<f64>>) -> String {
     format!("http://{address}/")
 }
 
-/// True once the request carries its full `Content-Length` body - the
-/// collector POSTs JSON, so headers alone are not a complete request.
+/// True once the request carries its full `Content-Length` body - webhook
+/// deliveries POST JSON, so headers alone are not a complete request.
 fn request_complete(request: &[u8]) -> bool {
     let Some(header_end) = request.windows(4).position(|window| window == b"\r\n\r\n") else {
         return false;
@@ -136,7 +124,7 @@ fn collect_json(root: &Path, endpoint: &str) -> std::process::Output {
     let mut command = Command::new(env!("CARGO_BIN_EXE_aifuel"));
     command
         .args(["--json"])
-        .env("AIFUEL_GEMINI_API_URL", endpoint);
+        .env("AIFUEL_CLAUDE_USAGE_URL", endpoint);
     configure(&mut command, root);
     command.output().expect("aifuel should start")
 }
@@ -144,16 +132,9 @@ fn collect_json(root: &Path, endpoint: &str) -> std::process::Output {
 #[test]
 fn json_collection_delivers_threshold_and_reset_events_to_the_webhook() {
     let home = TestDirectory::new("webhooks");
-    fs::create_dir_all(home.path().join(".gemini/antigravity-cli"))
-        .expect("Antigravity directory should exist");
-    fs::write(
-        home.path()
-            .join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        r#"{"access_token":"test-token"}"#,
-    )
-    .expect("Antigravity credentials should exist");
-    let remaining = Arc::new(Mutex::new(0.05_f64));
-    let endpoint = start_quota_fixture(Arc::clone(&remaining));
+    seed_claude_authentication(home.path());
+    let used = Arc::new(Mutex::new(95.0_f64));
+    let endpoint = start_quota_fixture(Arc::clone(&used));
     let (webhook_url, bodies) = start_webhook_receiver();
 
     let config_dir = ai_fuel_config_dir(home.path());
@@ -183,8 +164,8 @@ fn json_collection_delivers_threshold_and_reset_events_to_the_webhook() {
     let first: serde_json::Value =
         serde_json::from_str(&received).expect("webhook payload should be JSON");
     assert_eq!(first["event"], "threshold_crossed");
-    assert_eq!(first["provider"], "antigravity");
-    assert_eq!(first["window"], "gemini-3.5-flash");
+    assert_eq!(first["provider"], "claude");
+    assert_eq!(first["window"], "Current session");
     assert_eq!(first["percent_used"], 95.0);
     assert_eq!(first["threshold_percent"], 90.0);
 
@@ -199,7 +180,7 @@ fn json_collection_delivers_threshold_and_reset_events_to_the_webhook() {
     assert!(config_dir.join("webhook-state.json").exists());
 
     // The window dropping back under the threshold reports quota_reset.
-    *remaining.lock().expect("fixture remaining") = 0.5;
+    *used.lock().expect("fixture used percentage") = 50.0;
     let output = collect_json(home.path(), &endpoint);
     assert!(output.status.success());
     let reset: serde_json::Value = serde_json::from_str(
@@ -209,6 +190,6 @@ fn json_collection_delivers_threshold_and_reset_events_to_the_webhook() {
     )
     .expect("webhook payload should be JSON");
     assert_eq!(reset["event"], "quota_reset");
-    assert_eq!(reset["provider"], "antigravity");
+    assert_eq!(reset["provider"], "claude");
     assert_eq!(reset["percent_used"], 50.0);
 }

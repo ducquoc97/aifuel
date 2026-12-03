@@ -3,7 +3,12 @@ use std::io::{BufRead, BufReader, Read, Write};
 use std::net::TcpStream;
 use std::process::{Child, Command, Stdio};
 
-use crate::support::{TestDirectory, ai_fuel_config_dir, start_code_assist_fixture};
+use crate::support::{
+    TestDirectory, ai_fuel_config_dir, seed_claude_authentication, start_json_fixture,
+};
+
+/// A Claude usage response with one window at 50% remaining.
+const CLAUDE_USAGE: &str = r#"{"five_hour":{"used_percentage":50,"resets_at":1893456000}}"#;
 
 /// Point a spawned command's user config root at the isolated test
 /// directory, matching `support::ai_fuel_config_dir`.
@@ -94,20 +99,13 @@ fn mcp_serves_read_only_status_over_stdio() {
 #[test]
 fn mcp_collects_selected_provider_status_without_executing_a_prompt() {
     let home = TestDirectory::new("mcp-status");
-    fs::create_dir_all(home.path().join(".gemini/antigravity-cli"))
-        .expect("Antigravity directory should exist");
-    fs::write(
-        home.path()
-            .join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        r#"{"access_token":"test-token"}"#,
-    )
-    .expect("Antigravity credentials should exist");
-    let (endpoint, server) = start_code_assist_fixture();
+    seed_claude_authentication(home.path());
+    let (endpoint, server) = start_json_fixture(CLAUDE_USAGE, 1);
 
     let mut child = Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .arg("mcp")
         .env("AIFUEL_HOME", home.path())
-        .env("AIFUEL_GEMINI_API_URL", endpoint)
+        .env("AIFUEL_CLAUDE_USAGE_URL", endpoint)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
@@ -121,7 +119,7 @@ fn mcp_collects_selected_provider_status_without_executing_a_prompt() {
     .expect("initialize request should be written");
     writeln!(
         stdin,
-        "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{{\"name\":\"get_status\",\"arguments\":{{\"provider_id\":\"antigravity\",\"refresh\":true}}}}}}"
+        "{{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/call\",\"params\":{{\"name\":\"get_status\",\"arguments\":{{\"provider_id\":\"claude\",\"refresh\":true}}}}}}"
     )
     .expect("get_status request should be written");
     writeln!(
@@ -152,7 +150,7 @@ fn mcp_collects_selected_provider_status_without_executing_a_prompt() {
     assert_eq!(responses[1]["id"], 2);
     assert_eq!(
         responses[1]["result"]["structuredContent"]["providers"][0]["key"],
-        "antigravity"
+        "claude"
     );
     assert_eq!(
         responses[1]["result"]["structuredContent"]["providers"][0]["windows"][0]["remaining_percent"],
@@ -161,26 +159,19 @@ fn mcp_collects_selected_provider_status_without_executing_a_prompt() {
     let cached = responses[2]["result"]["contents"][0]["text"]
         .as_str()
         .expect("status resource should contain JSON text");
-    assert!(cached.contains("\"key\":\"antigravity\""));
+    assert!(cached.contains("\"key\":\"claude\""));
 }
 
 #[test]
-fn json_status_command_collects_antigravity_quota_through_the_real_binary() {
+fn json_status_command_collects_provider_quota_through_the_real_binary() {
     let home = TestDirectory::new("status");
-    fs::create_dir_all(home.path().join(".gemini/antigravity-cli"))
-        .expect("Antigravity directory should exist");
-    fs::write(
-        home.path()
-            .join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        r#"{"access_token":"test-token"}"#,
-    )
-    .expect("Antigravity credentials should exist");
-    let (endpoint, server) = start_code_assist_fixture();
+    seed_claude_authentication(home.path());
+    let (endpoint, server) = start_json_fixture(CLAUDE_USAGE, 1);
 
     let output = Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .args(["--json"])
         .env("AIFUEL_HOME", home.path())
-        .env("AIFUEL_GEMINI_API_URL", endpoint)
+        .env("AIFUEL_CLAUDE_USAGE_URL", endpoint)
         .output()
         .expect("aifuel should start");
     server.join().expect("fixture server should finish");
@@ -198,14 +189,12 @@ fn json_status_command_collects_antigravity_quota_through_the_real_binary() {
         value["catalog"].as_array().expect("catalog array").len(),
         75
     );
-    assert_eq!(value["providers"][0]["key"], "antigravity");
+    assert_eq!(value["providers"][0]["key"], "claude");
     assert_eq!(value["providers"][0]["status"], "ok");
     assert_eq!(
         value["providers"][0]["windows"][0]["label"],
-        "gemini-3.5-flash"
+        "Current session"
     );
-    assert_eq!(value["models"][0]["provider_id"], "antigravity");
-    assert_eq!(value["models"][0]["id"], "gemini-3.5-flash");
     assert_eq!(
         value["providers"][0]["windows"][0]["remaining_percent"],
         50.0
@@ -235,19 +224,12 @@ fn dashboard_serves_embedded_html_over_loopback() {
 #[test]
 fn dashboard_serves_normalized_status_json() {
     let home = TestDirectory::new("dashboard-status");
-    fs::create_dir_all(home.path().join(".gemini/antigravity-cli"))
-        .expect("Antigravity directory should exist");
-    fs::write(
-        home.path()
-            .join(".gemini/antigravity-cli/antigravity-oauth-token"),
-        r#"{"access_token":"test-token"}"#,
-    )
-    .expect("Antigravity credentials should exist");
-    let (endpoint, server) = start_code_assist_fixture();
+    seed_claude_authentication(home.path());
+    let (endpoint, server) = start_json_fixture(CLAUDE_USAGE, 1);
     let (mut child, address) = start_dashboard(|command| {
         command
             .env("AIFUEL_HOME", home.path())
-            .env("AIFUEL_GEMINI_API_URL", &endpoint);
+            .env("AIFUEL_CLAUDE_USAGE_URL", &endpoint);
     });
     let mut stream = TcpStream::connect(address).expect("dashboard should accept loopback HTTP");
     stream
@@ -265,7 +247,7 @@ fn dashboard_serves_normalized_status_json() {
 
     assert!(response.starts_with("HTTP/1.1 200"));
     assert!(response.contains(r#""schema_version": 1"#));
-    assert!(response.contains(r#""key": "antigravity""#));
+    assert!(response.contains(r#""key": "claude""#));
 }
 
 /// Start the dashboard and return the process plus its loopback address.
