@@ -25,7 +25,6 @@ pub struct CollectionConfig {
     pub copilot_user_url: String,
     pub copilot_token_url: String,
     pub devin_api_server_url: String,
-    pub gemini_api_url: String,
     pub openrouter_key_url: String,
     pub zai_quota_url: String,
     pub deepseek_balance_url: String,
@@ -42,7 +41,6 @@ impl Default for CollectionConfig {
             copilot_user_url: "https://api.github.com/copilot_internal/user".to_owned(),
             copilot_token_url: "https://api.github.com/copilot_internal/v2/token".to_owned(),
             devin_api_server_url: "https://server.codeium.com".to_owned(),
-            gemini_api_url: "https://cloudcode-pa.googleapis.com/v1internal:".to_owned(),
             openrouter_key_url: "https://openrouter.ai/api/v1/key".to_owned(),
             zai_quota_url: "https://api.z.ai/api/monitor/usage/quota/limit".to_owned(),
             deepseek_balance_url: "https://api.deepseek.com/user/balance".to_owned(),
@@ -67,7 +65,6 @@ impl CollectionConfig {
             &mut config.devin_api_server_url,
             "AIFUEL_DEVIN_API_SERVER_URL",
         );
-        replace_from_env(&mut config.gemini_api_url, "AIFUEL_GEMINI_API_URL");
         replace_from_env(
             &mut config.openrouter_key_url,
             "AIFUEL_OPENROUTER_USAGE_URL",

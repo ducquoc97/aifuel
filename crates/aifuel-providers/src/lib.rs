@@ -2,8 +2,7 @@
 //!
 //! Discovery inspects provider-owned source metadata without reading its
 //! contents. Monitoring adapters read credentials only for an explicit
-//! collection and never write user state. A non-rotating refresh grant may be
-//! exchanged in memory (Google), or the provider CLI may renew its own
+//! collection and never write user state. The provider CLI may renew its own
 //! credentials (Codex app-server); rotating refresh grants are never consumed.
 //! Agent Runs use separate provider execution capabilities and require an
 //! explicit provider selection.
@@ -17,7 +16,6 @@ mod claude;
 pub mod claude_runtime;
 mod claude_web;
 mod cli_adapter;
-mod code_assist;
 mod codex;
 mod codex_oauth;
 pub mod codex_runtime;

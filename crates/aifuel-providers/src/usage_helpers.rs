@@ -1,29 +1,8 @@
-use super::ProviderMonitoring;
-use aifuel_core::QuotaWindow;
 use chrono::{DateTime, Datelike};
 use serde_json::Value;
 use std::fs;
 use std::path::Path;
 use std::time::{SystemTime, UNIX_EPOCH};
-
-pub(crate) async fn post_json(
-    service: &ProviderMonitoring,
-    url: &str,
-    token: &str,
-    body: Value,
-    user_agent: &str,
-) -> Result<Value, String> {
-    let response = service
-        .client
-        .post(url)
-        .bearer_auth(token)
-        .header("User-Agent", user_agent)
-        .json(&body)
-        .send()
-        .await
-        .map_err(|error| error.to_string())?;
-    response_json(response).await
-}
 
 pub(crate) async fn response_json(response: reqwest::Response) -> Result<Value, String> {
     let status = response.status();
@@ -32,62 +11,6 @@ pub(crate) async fn response_json(response: reqwest::Response) -> Result<Value, 
         return Err(format!("HTTP {}", status.as_u16()));
     }
     serde_json::from_str(&body).map_err(|error| format!("invalid JSON response: {error}"))
-}
-
-pub(crate) fn json_metadata() -> Value {
-    serde_json::json!({"metadata": {"pluginType": "GEMINI"}})
-}
-
-pub(crate) fn quota_windows(quota: &Value, period: Option<&str>) -> Vec<QuotaWindow> {
-    quota
-        .get("buckets")
-        .and_then(Value::as_array)
-        .into_iter()
-        .flatten()
-        .filter_map(|bucket| {
-            let model = bucket.get("modelId").and_then(Value::as_str)?;
-            if model.starts_with("tab_")
-                || (model.starts_with("chat_") && model[5..].chars().all(|c| c.is_ascii_digit()))
-            {
-                return None;
-            }
-            let label = match model {
-                "gemini-3-flash" => "gemini-3.5-flash",
-                "gemini-3.1-pro-preview-customtools" => "gemini-3.1-pro-preview",
-                value => value,
-            };
-            let remaining = bucket
-                .get("remainingFraction")
-                .and_then(number)
-                .map(|value| value * 100.0);
-            let reset = bucket.get("resetTime").and_then(timestamp);
-            if remaining.is_none() && bucket.get("remainingAmount").is_none() {
-                return None;
-            }
-            Some(QuotaWindow::new(
-                label,
-                period.unwrap_or("unknown"),
-                None,
-                remaining,
-                reset,
-            ))
-        })
-        .collect()
-}
-
-pub(crate) fn rank_windows(mut windows: Vec<QuotaWindow>) -> Vec<QuotaWindow> {
-    windows.sort_by(|left, right| {
-        left.remaining_percent
-            .is_none()
-            .cmp(&right.remaining_percent.is_none())
-            .then_with(|| {
-                left.remaining_percent
-                    .partial_cmp(&right.remaining_percent)
-                    .unwrap_or(std::cmp::Ordering::Equal)
-            })
-            .then_with(|| left.resets_at.is_none().cmp(&right.resets_at.is_none()))
-    });
-    windows
 }
 
 /// True when a collection failure means the stored credential was rejected,
@@ -153,14 +76,6 @@ pub(crate) fn value_string(value: &Value) -> Option<String> {
     })
 }
 
-pub(crate) fn project_id(value: &Value) -> Option<String> {
-    value
-        .get("id")
-        .or_else(|| value.get("name"))
-        .and_then(value_string)
-        .or_else(|| value.as_str().map(ToOwned::to_owned))
-}
-
 pub(crate) fn number(value: &Value) -> Option<f64> {
     value.as_f64().or_else(|| value.as_str()?.parse().ok())
 }
@@ -216,13 +131,6 @@ pub(crate) fn next_month_first() -> f64 {
         .unwrap_or_else(unix_timestamp)
 }
 
-pub(crate) fn project_from_environment() -> Option<String> {
-    std::env::var("GOOGLE_CLOUD_PROJECT")
-        .ok()
-        .filter(|value| !value.trim().is_empty())
-        .or_else(|| std::env::var("GOOGLE_CLOUD_PROJECT_ID").ok())
-}
-
 pub(crate) fn unix_timestamp() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -252,7 +160,7 @@ mod tests {
 
     #[test]
     fn only_rejected_credential_errors_trigger_a_refresh_attempt() {
-        assert!(is_auth_error("loadCodeAssist HTTP 401"));
+        assert!(is_auth_error("HTTP 401"));
         // A 403 is a permission denial, not an expired credential; hinting a
         // re-authentication would send users down the wrong path.
         assert!(!is_auth_error("HTTP 403"));
