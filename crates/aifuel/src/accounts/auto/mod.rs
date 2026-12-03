@@ -66,7 +66,6 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         index += 1;
     }
     let store = Store::from_environment()?;
-    store.ensure_rotation_allowed()?;
     let runtime = runtime()?;
     loop {
         for candidate in PROVIDERS

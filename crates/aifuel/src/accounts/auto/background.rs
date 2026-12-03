@@ -9,11 +9,6 @@ use std::collections::BTreeSet;
 use std::time::Duration;
 
 pub fn spawn() {
-    if let Err(error) = Store::from_environment().and_then(|store| store.ensure_rotation_allowed())
-    {
-        eprintln!("aifuel: auto-rotate not started: {error}");
-        return;
-    }
     let _ = std::thread::Builder::new()
         .name("aifuel-auto-rotate".to_owned())
         .spawn(run);
