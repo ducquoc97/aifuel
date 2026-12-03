@@ -4,11 +4,10 @@ import { useHeaderActions } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
 import { toast } from "sonner";
 
-// Shared topbar contract for every page: a status text plus a Refresh
-// button pinned through the shell's header-actions context.
+// Shared topbar contract for every page: a Refresh button pinned through
+// the shell's header-actions context.
 export function usePageHeader(onRefresh: () => Promise<unknown> | void) {
   const { setActions } = useHeaderActions();
-  const [status, setStatus] = useState<ReactNode>("Loading...");
   const [busy, setBusy] = useState(false);
 
   // Callers pass inline functions; a ref keeps `refresh` stable so the
@@ -20,7 +19,6 @@ export function usePageHeader(onRefresh: () => Promise<unknown> | void) {
     setBusy(true);
     try {
       await latest.current();
-      setStatus("Updated " + new Date().toLocaleTimeString());
     } finally {
       setBusy(false);
     }
@@ -28,20 +26,13 @@ export function usePageHeader(onRefresh: () => Promise<unknown> | void) {
 
   useEffect(() => {
     setActions(
-      <>
-        <span className="text-xs text-ink-48 tracking-[-0.004em] tabular-nums whitespace-nowrap max-sm:hidden" aria-live="polite">
-          {status}
-        </span>
-        <Button onClick={refresh} aria-label="Refresh this page" disabled={busy}>
-          <RefreshCw className={busy ? "animate-spin" : undefined} />
-          Refresh
-        </Button>
-      </>,
+      <Button onClick={refresh} aria-label="Refresh this page" disabled={busy}>
+        <RefreshCw className={busy ? "animate-spin" : undefined} />
+        Refresh
+      </Button>,
     );
     return () => setActions(null);
-  }, [setActions, status, busy, refresh]);
-
-  return { setStatus, refresh };
+  }, [setActions, busy, refresh]);
 }
 
 // navigator.clipboard with a textarea fallback; the button label flips

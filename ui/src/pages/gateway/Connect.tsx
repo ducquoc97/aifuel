@@ -121,7 +121,7 @@ export default function Connect() {
   return (
     <section aria-label="Connect">
       {hasKeys === false && (
-        <div role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-hairline pb-3 text-[13px] text-ink-80">
+        <div role="status" className="mb-3 flex flex-wrap items-center justify-between gap-3 text-[13px] text-ink-80">
           <span>No keys yet - /v1 is open to any local client.</span>
           <Link to="/keys" className="text-[12.5px] font-medium text-ink underline underline-offset-4 hover:text-ink-80">
             Create a key
