@@ -5,8 +5,6 @@ export interface RowMenuItem {
   label: string;
   onSelect: () => void;
   disabled?: boolean;
-  // Shown under a disabled item so the reason is never hidden in a tooltip.
-  reason?: string;
 }
 
 // Overflow menu: ⋯ button, ↑/↓ to move, Enter to pick, Esc or outside click closes.
@@ -80,10 +78,9 @@ export function RowMenu({ label, items }: { label: string; items: RowMenuItem[] 
                 close(false);
                 it.onSelect();
               }}
-              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[13px] text-ink hover:bg-ink/[0.06] focus:bg-ink/[0.06] focus:outline-none aria-disabled:cursor-default aria-disabled:text-ink-48 aria-disabled:hover:bg-transparent"
+              className="block w-full rounded-lg px-2.5 py-1.5 text-left text-[13px] text-ink hover:bg-ink/[0.06] focus-visible:bg-ink/[0.06] focus:outline-none aria-disabled:cursor-default aria-disabled:text-ink-48 aria-disabled:hover:bg-transparent"
             >
               {it.label}
-              {it.disabled && it.reason && <span className="block text-[11.5px] font-normal text-ink-48">{it.reason}</span>}
             </button>
           ))}
         </div>

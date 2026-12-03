@@ -105,22 +105,32 @@ function ActiveMark({ suffix }: { suffix?: string }) {
 }
 
 // Banked Codex usage-limit resets, as one muted line. A reset restores every
-// covered allowance below 100% and is consumed, so "Use reset" (in the menu)
-// stays off until one is below 80%.
-function ResetNote({ a }: { a: AccountView }) {
+// covered allowance below 100% and is consumed, so "Use reset" only appears
+// once one is below 80%; until then the note says so in plain text.
+function ResetNote({ a, busy, onUseReset }: { a: AccountView; busy: boolean; onUseReset: () => void }) {
   const rc = a.reset_credits;
   if (a.provider !== "codex" || !rc || rc.available_count < 1) return null;
   const expires = rc.credits.map((c) => c.expires_at).filter((t): t is number => !!t);
   const soonest = expires.length ? Math.min(...expires) : null;
-  const covers = coveredLimits(a);
   return (
-    <div
-      data-testid="reset-note"
-      className="mt-1 text-xs text-ink-48"
-      title={covers.length ? `Covers ${covers.join(", ")}` : undefined}
-    >
+    <div data-testid="reset-note" className="mt-1 text-xs text-ink-48">
       {rc.available_count} reset{rc.available_count === 1 ? "" : "s"} available
       {soonest && <> · expires {fmtDate(soonest)}</>}
+      {needsReset(a.windows) ? (
+        <>
+          {" · "}
+          <button
+            type="button"
+            disabled={busy}
+            onClick={onUseReset}
+            className="font-medium text-ink underline underline-offset-2 hover:no-underline disabled:opacity-50"
+          >
+            Use reset
+          </button>
+        </>
+      ) : (
+        <> · usable when a limit drops below 80%</>
+      )}
     </div>
   );
 }
@@ -150,16 +160,6 @@ export function AccountRow({
   const name = mask(a.label);
   const items: RowMenuItem[] = [];
   if (!a.active) items.push({ label: "Switch to this account", onSelect: onSwitch, disabled: busy });
-  const rc = a.reset_credits;
-  if (a.provider === "codex" && rc && rc.available_count > 0) {
-    const eligible = needsReset(a.windows);
-    items.push({
-      label: "Use reset…",
-      onSelect: onUseReset,
-      disabled: busy || !eligible,
-      reason: eligible ? undefined : "Usage does not need a reset right now",
-    });
-  }
   items.push({ label: "Remove", onSelect: onRemove, disabled: busy });
   return (
     <RowShell
@@ -175,7 +175,7 @@ export function AccountRow({
             {a.plan && <>{a.id !== a.label && " · "}{cap(a.plan)}</>}
             {!a.ok && <> · Error</>}
           </div>
-          <ResetNote a={a} />
+          <ResetNote a={a} busy={busy} onUseReset={onUseReset} />
         </>
       }
       actions={

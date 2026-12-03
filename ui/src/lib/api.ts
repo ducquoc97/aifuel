@@ -1,6 +1,4 @@
-// Same-origin /api/* client. Cross-origin pages are rejected with 403
-// and network failures get the same hint, since both mean the caller is
-// not this dashboard.
+// Same-origin /api/* client. Cross-origin pages are rejected with 403.
 
 const SAME_ORIGIN_HINT = "the dashboard only accepts same-origin requests";
 
@@ -31,7 +29,7 @@ export async function api<T = Record<string, unknown>>(
     r = await fetch(path, opts);
   } catch (e) {
     throw new Error(
-      `Request failed - ${SAME_ORIGIN_HINT} (${String((e as Error).message || e)})`,
+      `Can't reach the aifuel server - is it still running? (${String((e as Error).message || e)})`,
     );
   }
   let data: unknown = {};
