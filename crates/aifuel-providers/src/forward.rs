@@ -95,6 +95,24 @@ pub async fn post_raw(
     finish(response, auth).await
 }
 
+/// GET `endpoint.base_url + "/" + path`, authenticated by `auth`. Used
+/// for free metadata listings (`/models`); never sends a prompt.
+pub async fn get_json(
+    endpoint: &EndpointConfig,
+    auth: &ResolvedAuth,
+    path: &str,
+) -> Result<ForwardOutcome, String> {
+    let url = url(endpoint, path)?;
+    let headers = request_headers(endpoint, auth, "application/json", "application/json")?;
+    let response = client()?
+        .get(url)
+        .headers(headers)
+        .timeout(timeout(endpoint))
+        .send()
+        .await;
+    finish(response, auth).await
+}
+
 /// The destination URL: `base_url` joined with `path`, http(s) only -
 /// the same refusal the wire adapter applies so a configured `file:` or
 /// `gopher:` base can never smuggle credentials out of the client.

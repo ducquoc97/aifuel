@@ -40,9 +40,31 @@ pub(crate) fn handle(request: Request, gateway: &Gateway) {
             respond_json(request, 200, &json!({"providers": providers(gateway)}))
         }
         (&Method::Get, "/api/gateway/models") => {
-            respond_json(request, 200, &super::models::list(gateway))
+            let mut list = super::models::list(gateway);
+            list["cache"] = super::model_cache::summary();
+            respond_json(request, 200, &list)
         }
+        (&Method::Post, "/api/gateway/models/refresh") => refresh_models(request),
         _ => respond_admin_error(request, 404, "unknown gateway admin endpoint"),
+    }
+}
+
+#[derive(serde::Deserialize, Default)]
+struct RefreshBody {
+    integration: Option<String>,
+}
+
+/// `POST /api/gateway/models/refresh`: re-discover models for one
+/// integration (`{"integration": "<id>"}`) or all (`{}`/empty body).
+/// Per-integration failures ride in `results`, not as an HTTP error.
+fn refresh_models(mut request: Request) {
+    let body: RefreshBody = match read_json_body(&mut request) {
+        Ok(body) => body,
+        Err(error) => return respond_admin_error(request, 400, &error),
+    };
+    match super::model_refresh::refresh(body.integration.as_deref()) {
+        Ok(results) => respond_json(request, 200, &json!({"results": results})),
+        Err(error) => respond_admin_error(request, 400, &error),
     }
 }
 
@@ -256,7 +278,9 @@ fn read_json_body<T: serde::de::DeserializeOwned>(request: &mut Request) -> Resu
     if body.len() as u64 > MAX_BODY_BYTES {
         return Err("the request body is too large".to_owned());
     }
-    serde_json::from_str(&body).map_err(|error| format!("invalid JSON body: {error}"))
+    // An empty body means "all defaults" for bodies whose fields are all optional.
+    let body = if body.trim().is_empty() { "{}" } else { &body };
+    serde_json::from_str(body).map_err(|error| format!("invalid JSON body: {error}"))
 }
 
 #[cfg(test)]

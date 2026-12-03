@@ -1,6 +1,27 @@
 {
   "codex": [
     {
+      "id": "gpt-6.2-sol",
+      "label": "GPT-6.2-Sol",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "default_effort": "low",
+      "latest": true
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "label": "GPT-6.2-Astra",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "default_effort": "low",
+      "latest": true
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "label": "GPT-6.1 Terra",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "default_effort": "low",
+      "latest": true
+    },
+    {
       "id": "gpt-6-astra",
       "label": "GPT-6-Astra",
       "efforts": [
@@ -140,6 +161,27 @@
     }
   ],
   "codex:oauth": [
+    {
+      "id": "gpt-6.2-sol",
+      "label": "GPT-6.2-Sol",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "default_effort": "low",
+      "latest": true
+    },
+    {
+      "id": "gpt-6.2-astra",
+      "label": "GPT-6.2-Astra",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "default_effort": "low",
+      "latest": true
+    },
+    {
+      "id": "gpt-6.1-terra",
+      "label": "GPT-6.1 Terra",
+      "efforts": ["low", "medium", "high", "xhigh", "max", "ultra"],
+      "default_effort": "low",
+      "latest": true
+    },
     {
       "id": "gpt-6-astra",
       "label": "GPT-6-Astra",
@@ -2356,9 +2398,16 @@
     }
   ],
   "claude": [
+    { "id": "opus", "label": "Opus (latest)", "latest": true },
+    { "id": "sonnet", "label": "Sonnet (latest)", "latest": true },
+    { "id": "haiku", "label": "Haiku (latest)", "latest": true },
+    { "id": "fable", "label": "Fable (latest)", "latest": true },
+    "claude-fable-5-2[1m]",
+    "claude-fable-5-2",
+    "claude-fable-5-1",
+    "claude-fable-5",
     "claude-sonnet-4-5",
-    "claude-opus-4",
-    "claude-opus"
+    "claude-opus-4"
   ],
   "antigravity": [
     "gemini-3.8-flash-low"

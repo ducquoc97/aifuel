@@ -21,6 +21,7 @@ mod codex_oauth;
 pub mod codex_runtime;
 mod copilot;
 mod copilot_oauth;
+pub use copilot_oauth::list_models as copilot_list_models;
 mod credentials;
 mod deepseek;
 mod devin;
@@ -51,6 +52,7 @@ pub use cli_adapter::{
     AdapterDiscovery, CliAdapter, cli_fallback_adapters, integration_summary, quota_summary,
 };
 pub use codex::redeem_reset_credit;
+pub use codex::model_catalog::listed_models as codex_listed_models;
 pub use codex_runtime::{CodexAdapter, codex_adapter};
 pub use credentials::{
     ApiKeyState, CredentialExpiry, CredentialKind, CredentialMetadata, CredentialStore,
@@ -62,7 +64,7 @@ pub use copilot::{
 };
 pub use discovery::{DiscoveryContext, DiscoveryContextError};
 pub use embeddings::{EmbeddingsOutcome, embeddings};
-pub use forward::{ForwardOutcome, post_json, post_raw};
+pub use forward::{ForwardOutcome, get_json, post_json, post_raw};
 pub use integrations::{
     ChainDescriptor, ChainStep, ChainStrategy, ConfigError, EvidenceContext, EvidenceSource,
     InstanceDescriptor, InstanceEnvSource, IntegrationDescriptor, IntegrationOrigin,

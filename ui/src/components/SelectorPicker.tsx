@@ -1,15 +1,16 @@
 import { Monogram } from "@/components/Monogram";
-import { useMemo, useRef, useState, useEffect } from "react";
+import { useMemo, useEffect } from "react";
 import { Select } from "@/components/ui/select";
 import { Input } from "@/components/ui/input";
+import { SelectorCombobox, type PickPatch } from "@/components/SelectorCombobox";
 import { useModels, type ModelEntry } from "@/lib/models";
 import { cn } from "@/lib/utils";
 
-// Selector picker: integration -> model -> reasoning effort.
-// The cascade splits a selector into the three parts a request
-// selects independently. "custom selector..." keeps raw selectors
-// (route names, planner chains, unpinned efforts) enterable where
-// the cascade cannot express them.
+// Selector picker: one searchable integration/model picker (Latest models
+// on top, free-text model ids where an integration has no catalog) plus a
+// reasoning effort select. "custom selector..." keeps raw selectors
+// (route names, planner chains, unpinned efforts) enterable where the
+// picker cannot express them. The popover footer refreshes model discovery.
 
 export const PICKER_RAW = "__raw";
 
@@ -49,144 +50,6 @@ export function assembleSelector(v: PickerValue): string {
   return v.agent + (m ? "/" + m : "") + (v.effort ? "@" + v.effort : "");
 }
 
-// Select-style dropdown for the model field - only declared models can
-// be picked. While open the input becomes a filter query; the
-// committed value changes only on click/Enter.
-export interface ModelSuggestion {
-  id: string;
-  verified: boolean;
-}
-
-function ModelCombobox({
-  value,
-  onChange,
-  suggestions,
-  disabled,
-  onInteract,
-}: {
-  value: string;
-  onChange: (v: string) => void;
-  suggestions: ModelSuggestion[];
-  disabled?: boolean;
-  onInteract?: () => void;
-}) {
-  const [open, setOpen] = useState(false);
-  const [query, setQuery] = useState("");
-  const [highlight, setHighlight] = useState(0);
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const listRef = useRef<HTMLDivElement>(null);
-
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase();
-    if (!q) return suggestions.slice(0, 300);
-    const hit = suggestions.filter((s) => s.id.toLowerCase().includes(q));
-    // Prefix matches first, substring hits after.
-    hit.sort(
-      (a, b) =>
-        Number(b.id.toLowerCase().startsWith(q)) - Number(a.id.toLowerCase().startsWith(q)),
-    );
-    return hit.slice(0, 300);
-  }, [query, suggestions]);
-
-  const close = () => {
-    setOpen(false);
-    setQuery("");
-  };
-
-  useEffect(() => {
-    const onDoc = (e: MouseEvent) => {
-      if (wrapRef.current && !wrapRef.current.contains(e.target as Node)) close();
-    };
-    document.addEventListener("mousedown", onDoc);
-    return () => document.removeEventListener("mousedown", onDoc);
-  }, []);
-
-  useEffect(() => {
-    if (open) setHighlight(0);
-  }, [open, query]);
-
-  const pick = (s: ModelSuggestion) => {
-    onChange(s.id);
-    close();
-  };
-
-  return (
-    <div ref={wrapRef} className="relative min-w-0">
-      <Input
-        className={cn("font-mono text-xs w-full", !open && "cursor-pointer caret-transparent")}
-        placeholder="model (blank = default)"
-        aria-label="Model"
-        autoComplete="off"
-        disabled={disabled}
-        readOnly={!open}
-        value={open ? query : value}
-        onFocus={() => {
-          setOpen(true);
-          onInteract?.();
-        }}
-        onClick={() => {
-          setOpen(true);
-          onInteract?.();
-        }}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setOpen(true);
-        }}
-        onKeyDown={(e) => {
-          if (e.key === "ArrowDown") {
-            e.preventDefault();
-            setOpen(true);
-            setHighlight((h) => Math.min(h + 1, filtered.length - 1));
-          } else if (e.key === "ArrowUp") {
-            e.preventDefault();
-            setHighlight((h) => Math.max(h - 1, 0));
-          } else if (e.key === "Enter") {
-            if (open && filtered[highlight]) {
-              e.preventDefault();
-              pick(filtered[highlight]);
-            }
-          } else if (e.key === "Escape") {
-            close();
-          }
-        }}
-      />
-      {open && filtered.length > 0 && (
-        <div
-          ref={listRef}
-          role="listbox"
-          className="absolute z-30 mt-1 max-h-56 min-w-full w-max max-w-80 overflow-auto rounded-lg border-[0.5px] border-line bg-canvas py-1 shadow-[var(--shadow-pop)]"
-        >
-          {filtered.map((s, i) => (
-            <button
-              key={s.id}
-              type="button"
-              role="option"
-              aria-selected={i === highlight}
-              className={cn(
-                "flex w-full items-center gap-1.5 text-left px-2.5 py-1 font-mono text-[11.5px] text-ink-80",
-                i === highlight ? "bg-accent-tint text-accent" : "hover:bg-ink/[0.04]",
-              )}
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={() => pick(s)}
-              onMouseEnter={() => setHighlight(i)}
-            >
-              <span className="truncate">{s.id}</span>
-              {!s.verified && (
-                <span
-                  className="shrink-0 rounded px-1 text-[9.5px] font-sans uppercase tracking-wide text-warn bg-warn-tint"
-                  title="Not in the provider's discovered catalog"
-                >
-                  unverified
-                </span>
-              )}
-            </button>
-          ))}
-        </div>
-      )}
-    </div>
-  );
-}
-
 export function SelectorPicker({
   value,
   onChange,
@@ -214,14 +77,6 @@ export function SelectorPicker({
     return m;
   }, [entries]);
 
-  const modelSuggestions = useMemo<ModelSuggestion[]>(() => {
-    if (!value.agent || value.agent === PICKER_RAW) return [];
-    const prefix = value.agent + "/";
-    return entries
-      .filter((e) => e.id && e.id.startsWith(prefix))
-      .map((e) => ({ id: e.id.slice(prefix.length), verified: e.verified !== false }));
-  }, [entries, value.agent]);
-
   const modelEntry =
     value.model && value.agent !== PICKER_RAW
       ? entryMap.get(value.agent + "/" + value.model)
@@ -235,33 +90,23 @@ export function SelectorPicker({
     onChange({ ...value, ...patch });
   };
 
+  const pick = (p: PickPatch) => {
+    if (p.raw) set({ agent: PICKER_RAW, raw: true, model: "", effort: "", rawText: p.rawText || "" });
+    else set({ agent: p.agent, raw: false, rawText: "", model: p.model, effort: "" });
+  };
+
   return (
     <div className={cn("flex items-center gap-1.5 flex-wrap min-w-0", stack && "flex-col items-stretch gap-1.5")}>
-      {value.agent && value.agent !== PICKER_RAW && <Monogram name={value.agent} size="inline" />}
-      <Select
-        aria-label="Agent integration"
-        className={cn("min-w-[130px] max-w-[180px]", stack && "max-w-none w-full text-[11.5px]")}
-        value={value.agent || ""}
+      <SelectorCombobox
+        agent={value.agent === PICKER_RAW ? "" : value.agent}
+        model={value.model}
+        raw={value.raw}
+        integrations={integrations}
+        stack={stack}
         disabled={disabled}
-        onChange={(e) => {
-          const agent = e.target.value;
-          if (agent === PICKER_RAW) {
-            set({ agent: PICKER_RAW, raw: true, model: "", effort: "", rawText: "" });
-          } else {
-            set({ agent, raw: false, rawText: "", model: "", effort: "" });
-          }
-        }}
-      >
-        <option value="" disabled>
-          integration…
-        </option>
-        {integrations.map((id) => (
-          <option key={id} value={id}>
-            {id === "auto" ? "auto (gateway picks)" : id === "decide" ? "decide (decision model picks)" : id}
-          </option>
-        ))}
-        <option value={PICKER_RAW}>custom selector…</option>
-      </Select>
+        onPick={pick}
+        onInteract={onInteract}
+      />
 
       {value.raw ? (
         <Input
@@ -274,47 +119,30 @@ export function SelectorPicker({
           onChange={(e) => set({ rawText: e.target.value })}
         />
       ) : (
-        <>
-          <div className={cn("w-[190px]", stack && "w-full")}>
-            <ModelCombobox
-              value={value.model}
-              onChange={(model) => set({ model, effort: "" })}
-              suggestions={modelSuggestions}
-              disabled={
-                !value.agent ||
-                disabled ||
-                (!modelSuggestions.length && !value.model)
-              }
-              onInteract={onInteract}
-            />
-          </div>
-          <Select
-            aria-label="Reasoning effort"
-            className={cn("min-w-[110px] max-w-[180px]", stack && "max-w-none w-full text-[11.5px]")}
-            disabled={effortDisabled}
-            title={
-              efforts.length
-                ? "Reasoning effort passed to the provider"
-                : "No advertised reasoning levels - the provider default runs"
-            }
-            value={value.effort}
-            onChange={(e) => set({ effort: e.target.value })}
-          >
-            <option value="">
-              {modelEntry?.default_reasoning
-                ? `default (${modelEntry.default_reasoning})`
-                : "default"}
+        <Select
+          aria-label="Reasoning effort"
+          className={cn("min-w-[110px] max-w-[180px]", stack && "max-w-none w-full text-[11.5px]")}
+          disabled={effortDisabled}
+          title={
+            efforts.length
+              ? "Reasoning effort passed to the provider"
+              : "No advertised reasoning levels - the provider default runs"
+          }
+          value={value.effort}
+          onChange={(e) => set({ effort: e.target.value })}
+        >
+          <option value="">
+            {modelEntry?.default_reasoning ? `default (${modelEntry.default_reasoning})` : "default"}
+          </option>
+          {efforts.map((v) => (
+            <option key={v} value={v}>
+              {v}
             </option>
-            {efforts.map((v) => (
-              <option key={v} value={v}>
-                {v}
-              </option>
-            ))}
-            {value.effort && !efforts.includes(value.effort) && (
-              <option value={value.effort}>{value.effort}</option>
-            )}
-          </Select>
-        </>
+          ))}
+          {value.effort && !efforts.includes(value.effort) && (
+            <option value={value.effort}>{value.effort}</option>
+          )}
+        </Select>
       )}
 
       {agentNote && (

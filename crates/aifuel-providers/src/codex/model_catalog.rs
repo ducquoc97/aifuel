@@ -69,6 +69,8 @@ struct BundledModel {
     #[serde(default)]
     display_name: Option<String>,
     #[serde(default)]
+    visibility: Option<String>,
+    #[serde(default)]
     default_reasoning_level: Option<String>,
     #[serde(default)]
     supported_reasoning_levels: Option<Vec<ReasoningLevel>>,
@@ -80,12 +82,24 @@ struct ReasoningLevel {
 }
 
 fn parse_codex_catalog(bytes: &[u8]) -> Result<Vec<ProviderCatalogModel>, String> {
+    parse_catalog(bytes, false)
+}
+
+/// The models `codex` lists in its own picker (`visibility == "list"`), in
+/// the catalog's priority order - newest first.
+pub async fn listed_models() -> Result<Vec<ProviderCatalogModel>, String> {
+    let output = run_codex(&["debug", "models", "--bundled"]).await?;
+    parse_catalog(output.as_bytes(), true)
+}
+
+fn parse_catalog(bytes: &[u8], listed_only: bool) -> Result<Vec<ProviderCatalogModel>, String> {
     let catalog: BundledCatalog = serde_json::from_slice(bytes)
         .map_err(|error| format!("Codex bundled model catalog was invalid JSON: {error}"))?;
 
     catalog
         .models
         .into_iter()
+        .filter(|model| !listed_only || model.visibility.as_deref() == Some("list"))
         .map(|model| {
             if model.slug.trim().is_empty() {
                 return Err("Codex bundled model catalog contained an empty model slug".to_owned());
@@ -230,6 +244,15 @@ mod tests {
         );
         assert!(!format!("{models:?}").contains("persistent_instructions"));
         assert!(!format!("{models:?}").contains("unknown_provider_field"));
+    }
+
+    #[test]
+    fn listed_only_drops_hidden_models() {
+        let json = br#"{"models":[{"slug":"a","visibility":"list"},{"slug":"b","visibility":"hide"}]}"#;
+        let models = parse_catalog(json, true).unwrap();
+        assert_eq!(models.len(), 1);
+        assert_eq!(models[0].model_id, "a");
+        assert_eq!(parse_catalog(json, false).unwrap().len(), 2);
     }
 
     #[test]

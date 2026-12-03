@@ -43,11 +43,16 @@ mod forward;
 mod keys;
 mod logs;
 mod messages;
+mod model_cache;
+mod model_refresh;
+mod model_sources;
 mod models;
 mod responses;
 mod route_config;
 mod routes;
 mod types;
+
+pub use model_refresh::{RefreshResult, import as import_models, refresh as refresh_models};
 
 use aifuel_app::MonitoringFacade;
 use aifuel_core::{AgentExecutionAdapter, StatusCollector, StatusReport};
