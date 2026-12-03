@@ -2,7 +2,9 @@
 //! JSON file instead of the providers, so isolated runs never touch a real
 //! account's usage. The file is re-read on every call, so a run can change it.
 //!   { "claude/work": { "remaining": 3 }, "claude/home": { "error": "expired" } }
-//! `"backoff": true` makes the account look rate limited.
+//! `"backoff": true` makes the account look rate limited. Real plans have
+//! several windows; `"windows": [{"label","remaining"|null,"resets_at"?}]`
+//! seeds them, and a null `remaining` is a window with no percent.
 
 use super::spec::Provider;
 use aifuel_core::ProviderUsage;
@@ -25,6 +27,19 @@ pub(super) fn lookup(provider: Provider, id: &str) -> Option<(ProviderUsage, boo
         Provider::Copilot => ProviderKey::Copilot,
     };
     let usage = match (entry.get("error"), entry.get("remaining")) {
+        (None, _) if entry.get("windows").is_some() => ProviderUsage::success(
+            key,
+            entry["windows"]
+                .as_array()?
+                .iter()
+                .map(|w| {
+                    let left = w.get("remaining").and_then(Value::as_f64);
+                    let resets = w.get("resets_at").and_then(Value::as_f64);
+                    let label = w.get("label").and_then(Value::as_str).unwrap_or("Window");
+                    QuotaWindow::new(label, "fake", None, left, resets)
+                })
+                .collect(),
+        ),
         (Some(error), _) => ProviderUsage::error(key, error.as_str().unwrap_or("error")),
         (None, Some(left)) => {
             let left = left.as_f64()?;
