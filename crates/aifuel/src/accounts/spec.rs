@@ -1,7 +1,7 @@
 //! The two supported harnesses, modeled as one table: where each keeps its
 //! login, how an identity is read from it, and how it resumes a session.
 
-use super::fsutil::{read_json, write_private};
+use super::fsutil::{process_tree, read_json, write_private};
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
@@ -38,6 +38,17 @@ pub struct Layout {
     pub identity: PathBuf,
 }
 
+pub enum Shared {
+    /// These items only; missing directory items (no `.`) are created first.
+    Only(&'static [&'static str]),
+    /// Every entry except those whose name starts with `private_prefix`;
+    /// `create` makes sure these directories exist in the default login first.
+    AllBut {
+        private_prefix: &'static str,
+        create: &'static [&'static str],
+    },
+}
+
 pub struct Spec {
     pub provider: Provider,
     pub name: &'static str,
@@ -50,12 +61,17 @@ pub struct Spec {
     /// Arguments that reopen a conversation: the given session id, or the
     /// most recent one when None.
     pub resume_args: fn(Option<&str>) -> Vec<String>,
-    /// The id of the newest conversation stored under a login directory that
-    /// was written at or after `since`, when the harness exposes ids.
-    pub find_session: fn(&Path, SystemTime) -> Option<String>,
-    /// Items of the default login directory a profile shares by symlink, so
+    /// Options taking a separate value, so a relaunch can keep the original
+    /// command's leading options; None relaunches with the resume arguments
+    /// alone.
+    pub value_options: Option<&'static [&'static str]>,
+    /// The conversation a running harness process (or its descendants) is
+    /// writing, when the harness exposes ids. Several sessions share one
+    /// conversation store, so only the process itself tells them apart.
+    pub open_session: fn(u32) -> Option<String>,
+    /// What of the default login directory a run shares by symlink, so
     /// conversations stay visible whichever account is signed in.
-    pub shared_items: &'static [&'static str],
+    pub shared: Shared,
     default_dir: &'static str,
     read_login: fn(&Layout) -> Result<Login, String>,
     write_identity: fn(&Layout, &Login) -> Result<(), String>,
@@ -70,8 +86,9 @@ static CLAUDE: Spec = Spec {
     login_command: &["claude"],
     live_reload: true,
     resume_args: |_| vec!["--continue".to_owned()],
-    find_session: |_, _| None,
-    shared_items: &[
+    value_options: None,
+    open_session: |_| None,
+    shared: Shared::Only(&[
         "settings.json",
         "CLAUDE.md",
         "skills",
@@ -79,7 +96,7 @@ static CLAUDE: Spec = Spec {
         "agents",
         "projects",
         "history.jsonl",
-    ],
+    ]),
     default_dir: ".claude",
     read_login: read_claude,
     write_identity: write_claude_identity,
@@ -100,8 +117,36 @@ static CODEX: Spec = Spec {
     login_command: &["codex", "login"],
     live_reload: false,
     resume_args: |id| vec!["resume".to_owned(), id.unwrap_or("--last").to_owned()],
-    find_session: newest_codex_session,
-    shared_items: &["sessions", "config.toml", "AGENTS.md", "prompts", "skills"],
+    // From `codex --help` (0.172).
+    value_options: Some(&[
+        "-c",
+        "--config",
+        "--enable",
+        "--disable",
+        "--remote",
+        "--remote-auth-token-env",
+        "-i",
+        "--image",
+        "-m",
+        "--model",
+        "--local-provider",
+        "-p",
+        "--profile",
+        "-s",
+        "--sandbox",
+        "-C",
+        "--cd",
+        "--add-dir",
+        "-a",
+        "--ask-for-approval",
+    ]),
+    open_session: codex_open_session,
+    // Codex keeps its thread index and state databases beside the sessions
+    // and backfills them from scratch in an empty home, so share it all.
+    shared: Shared::AllBut {
+        private_prefix: "auth",
+        create: &["sessions"],
+    },
     default_dir: ".codex",
     read_login: read_codex,
     write_identity: |_, _| Ok(()),
@@ -282,27 +327,57 @@ fn jwt_claims(token: &str) -> Option<Value> {
 }
 
 /// Codex stores each conversation as `sessions/Y/M/D/rollout-<time>-<uuid>.jsonl`.
-pub(super) fn newest_codex_session(dir: &Path, since: SystemTime) -> Option<String> {
-    let mut newest: Option<(SystemTime, String)> = None;
-    let mut pending = vec![dir.join("sessions")];
-    while let Some(current) = pending.pop() {
-        for entry in std::fs::read_dir(&current).into_iter().flatten().flatten() {
-            let path = entry.path();
-            if path.is_dir() {
-                pending.push(path);
+/// The root session id of the newest rollout file `pid` or a descendant has
+/// open for writing. Codex appends to its own threads' rollouts while it runs
+/// (other sessions' rollouts it opens read-only), and every rollout, subagent
+/// threads included, names its root `session_id`.
+fn codex_open_session(pid: u32) -> Option<String> {
+    let mut newest: Option<(SystemTime, PathBuf)> = None;
+    for process in process_tree(pid) {
+        let fds = std::fs::read_dir(format!("/proc/{process}/fd"))
+            .into_iter()
+            .flatten();
+        // The access mode is the low two bits of the octal `flags:` line.
+        let writable = |fd: &std::fs::DirEntry| {
+            let info = format!(
+                "/proc/{process}/fdinfo/{}",
+                fd.file_name().to_string_lossy()
+            );
+            std::fs::read_to_string(info)
+                .ok()
+                .and_then(|info| {
+                    let flags = info.lines().find_map(|line| line.strip_prefix("flags:"))?;
+                    u32::from_str_radix(flags.trim(), 8).ok()
+                })
+                .is_some_and(|flags| flags & 0o3 != 0)
+        };
+        for target in fds
+            .flatten()
+            .filter(writable)
+            .filter_map(|fd| std::fs::read_link(fd.path()).ok())
+        {
+            let is_rollout = target
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| name.starts_with("rollout-") && name.ends_with(".jsonl"));
+            let Some(modified) = is_rollout
+                .then(|| std::fs::metadata(&target).and_then(|m| m.modified()).ok())
+                .flatten()
+            else {
                 continue;
-            }
-            let name = path.file_stem()?.to_str()?.to_owned();
-            let modified = entry.metadata().ok()?.modified().ok()?;
-            // The uuid is the last 36 characters of `rollout-<time>-<uuid>`.
-            if name.starts_with("rollout-")
-                && name.len() > 36
-                && modified >= since
-                && newest.as_ref().is_none_or(|(best, _)| modified > *best)
-            {
-                newest = Some((modified, name[name.len() - 36..].to_owned()));
+            };
+            if newest.as_ref().is_none_or(|(best, _)| modified > *best) {
+                newest = Some((modified, target));
             }
         }
     }
-    newest.map(|(_, id)| id)
+    let file = std::fs::File::open(newest?.1).ok()?;
+    let mut first = String::new();
+    std::io::BufRead::read_line(&mut std::io::BufReader::new(file), &mut first).ok()?;
+    let meta: Value = serde_json::from_str(&first).ok()?;
+    let payload = &meta["payload"];
+    payload["session_id"]
+        .as_str()
+        .or(payload["id"].as_str())
+        .map(str::to_owned)
 }

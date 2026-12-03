@@ -1,7 +1,7 @@
 //! Ways an account enters the registry, and shared-item linking for profiles.
 
 use super::fsutil::create_private_dir;
-use super::spec::{Layout, Provider, Spec, claude_login};
+use super::spec::{Layout, Provider, Shared, Spec, claude_login};
 use super::store::{Account, AddOutcome, Store};
 use std::path::Path;
 use std::process::Command;
@@ -87,7 +87,24 @@ pub fn login_new(
 /// conversation history, settings and skills are common to every account.
 pub fn link_shared(spec: &Spec, home: &Path, profile: &Path) -> Result<(), String> {
     let source_dir = spec.default_dir(home);
-    for item in spec.shared_items {
+    let items: Vec<String> = match spec.shared {
+        Shared::Only(items) => items.iter().map(|item| (*item).to_owned()).collect(),
+        Shared::AllBut {
+            private_prefix,
+            create,
+        } => {
+            for item in create {
+                create_private_dir(&source_dir.join(item))?;
+            }
+            std::fs::read_dir(&source_dir)
+                .map_err(|error| format!("could not read {}: {error}", source_dir.display()))?
+                .flatten()
+                .map(|entry| entry.file_name().to_string_lossy().into_owned())
+                .filter(|name| !name.starts_with(private_prefix))
+                .collect()
+        }
+    };
+    for item in &items {
         let source = source_dir.join(item);
         let link = profile.join(item);
         if link.symlink_metadata().is_ok() {

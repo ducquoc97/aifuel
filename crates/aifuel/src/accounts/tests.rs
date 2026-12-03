@@ -1,7 +1,7 @@
 use super::auto::{Decision, decide};
 use super::ops::{import_file, snapshot_default};
 use super::quota::{AccountView, Candidate, pick_best};
-use super::run::{Session, choose};
+use super::run::{Session, choose, leading_options, stop};
 use super::spec::Provider;
 use super::store::{AddOutcome, Store};
 use super::switch::switch;
@@ -134,7 +134,11 @@ fn codex_import_reads_email_from_id_token_and_switch_writes_auth_json() {
 #[test]
 fn run_sets_profile_env_links_shared_items_and_refuses_the_active_account() {
     let store = scratch();
-    fs::create_dir_all(store.home().join(".codex/sessions")).unwrap();
+    // Codex rebuilds its state database in an empty home (slow enough to
+    // fail a relaunch), so the run shares it; other auth snapshots stay out.
+    fs::create_dir_all(store.home().join(".codex")).unwrap();
+    fs::write(store.home().join(".codex/state_5.sqlite"), "").unwrap();
+    fs::write(store.home().join(".codex/auth_other.json"), "{}").unwrap();
     for (name, sub) in [("p", "s1"), ("q", "s2")] {
         let file = store.home().join(format!("auth_{name}.json"));
         fs::write(
@@ -165,6 +169,14 @@ fn run_sets_profile_env_links_shared_items_and_refuses_the_active_account() {
     assert_eq!(rt.block_on(session.supervise(&command)).unwrap(), 0);
     let link = fs::read_link(scratch_dir.join("sessions")).unwrap();
     assert_eq!(link, store.home().join(".codex/sessions"));
+    let link = fs::read_link(scratch_dir.join("state_5.sqlite")).unwrap();
+    assert_eq!(link, store.home().join(".codex/state_5.sqlite"));
+    assert!(!scratch_dir.join("auth_other.json").exists());
+    let auth = fs::symlink_metadata(scratch_dir.join("auth.json")).unwrap();
+    assert!(
+        auth.is_file(),
+        "the run's own login must not point at the default"
+    );
     session.finish();
     assert!(!scratch_dir.exists());
     assert!(store.home().join(".codex/sessions").is_dir());
@@ -279,29 +291,48 @@ fn account_ids_cannot_escape_the_profile_directory() {
 }
 
 #[test]
-fn codex_session_discovery_picks_the_newest_rollout_uuid() {
-    let dir = scratch().home().join("codex");
-    let day = dir.join("sessions/2026/01/02");
+fn codex_relaunch_resumes_the_conversation_its_own_process_writes() {
+    // Two Codex sessions share one conversation store and the newest rollout
+    // belongs to the other one, so "newest file" would resume the wrong chat.
+    let day = scratch().home().join("sessions/2026/01/02");
     fs::create_dir_all(&day).unwrap();
-    let old = "11111111-1111-1111-1111-111111111111";
-    let new = "22222222-2222-2222-2222-222222222222";
-    fs::write(
-        day.join(format!("rollout-2026-01-02T00-00-00-{old}.jsonl")),
-        "",
-    )
-    .unwrap();
+    let rollout = |name: &str, session: &str| {
+        let path = day.join(format!("rollout-2026-01-02T00-00-00-{name}.jsonl"));
+        let meta = json!({"type": "session_meta", "payload": {"id": name, "session_id": session}});
+        fs::write(&path, format!("{meta}\n")).unwrap();
+        path
+    };
+    let mine = rollout("thread-mine", "root-mine");
     std::thread::sleep(Duration::from_millis(20));
-    fs::write(
-        day.join(format!("rollout-2026-01-02T00-00-01-{new}.jsonl")),
-        "",
-    )
-    .unwrap();
-    let find = Provider::Codex.spec().find_session;
-    assert_eq!(find(&dir, std::time::UNIX_EPOCH).as_deref(), Some(new));
-    assert_eq!(
-        find(&dir, std::time::SystemTime::now() + Duration::from_secs(60)),
-        None
-    );
+    let theirs = rollout("thread-theirs", "root-theirs");
+    let hold = |script: &str, file: &PathBuf| {
+        std::process::Command::new("sh")
+            .args(["-c", script])
+            .arg(file)
+            .arg(&theirs)
+            .spawn()
+            .unwrap()
+    };
+    // Ours appends to its rollout from a grandchild, as the codex launcher
+    // does, and also reads the newer one, as Codex does with past sessions.
+    let mut ours = hold("sleep 30 3>>\"$0\" 4<\"$1\"; :", &mine);
+    let mut other = hold("exec sleep 30 3>>\"$0\"", &theirs);
+
+    let open_session = Provider::Codex.spec().open_session;
+    let mut found = None;
+    for _ in 0..100 {
+        found = open_session(ours.id());
+        if found.is_some() {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    for child in [&mut ours, &mut other] {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    // The root id, so a subagent thread's rollout still resumes the main chat.
+    assert_eq!(found.as_deref(), Some("root-mine"));
 }
 
 #[test]
@@ -366,4 +397,58 @@ fn account_listing_never_contains_token_values() {
         .unwrap();
     let text = serde_json::to_string(&views).unwrap();
     assert!(!text.contains("SECRET-ACCESS") && !text.contains("r-SECRET"));
+}
+
+#[test]
+fn stopping_a_harness_also_stops_the_binary_its_launcher_started() {
+    // `codex` is often a launcher script; if its child survives, it keeps the
+    // conversation locked and the relaunch reports "open in another app".
+    let marker = scratch().home().join("grandchild.pid");
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let grandchild: u32 = rt.block_on(async {
+        let mut child = tokio::process::Command::new("sh")
+            .args(["-c", "sleep 300 & echo $! > \"$0\"; wait"])
+            .arg(&marker)
+            .spawn()
+            .unwrap();
+        let pid = loop {
+            if let Some(pid) = fs::read_to_string(&marker)
+                .ok()
+                .and_then(|text| text.trim().parse().ok())
+            {
+                break pid;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        };
+        stop(&mut child).await;
+        pid
+    });
+    let stat = fs::read_to_string(format!("/proc/{grandchild}/stat")).unwrap_or_default();
+    assert!(
+        stat.is_empty() || stat.contains(") Z "),
+        "grandchild {grandchild} still running"
+    );
+}
+
+#[test]
+fn codex_relaunch_keeps_the_users_options_and_drops_the_prompt() {
+    let args: Vec<String> = [
+        "-c",
+        "k=v",
+        "--yolo",
+        "-m",
+        "gpt",
+        "fix the bug",
+        "--search",
+    ]
+    .map(str::to_owned)
+    .into();
+    let value_options = Provider::Codex.spec().value_options.unwrap();
+    assert_eq!(
+        leading_options(&args, value_options),
+        ["-c", "k=v", "--yolo", "-m", "gpt"]
+    );
 }
