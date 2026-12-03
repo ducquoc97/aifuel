@@ -18,7 +18,6 @@ import {
   Users,
   ChevronLeft,
   Menu,
-  Power,
   LogOut,
   type LucideIcon,
 } from "lucide-react";
@@ -118,18 +117,6 @@ export function AppShell() {
     [],
   );
 
-  const quit = async () => {
-    if (!window.confirm("Stop the aifuel server? The dashboard and /v1 gateway will shut down."))
-      return;
-    try {
-      await fetch("/api/shutdown", { method: "POST" });
-    } catch {
-      /* the socket dies with the server - that is the point */
-    }
-    document.getElementById("root")!.innerHTML =
-      '<div style="max-width:1160px;margin:60px auto;padding:40px;text-align:center;color:var(--ink-48);background:var(--canvas);border:.5px solid var(--line);border-radius:18px">aifuel has stopped. You can close this tab.</div>';
-  };
-
   return (
     <PrivacyProvider>
     <div className="flex min-h-screen">
@@ -215,18 +202,14 @@ export function AppShell() {
             );
           })}
 
-          <div className="mt-3.5 border-t border-line pt-2">
-            {authenticated && configured && (
+          {authenticated && configured && (
+            <div className="mt-3.5 border-t border-line pt-2">
               <button className={navBtn} title="Sign out of the dashboard" onClick={signOut}>
                 <LogOut className="size-[19px] shrink-0 opacity-80" />
                 {!collapsed && <span>Sign out</span>}
               </button>
-            )}
-            <button className={navBtn} title="Stop the aifuel server" onClick={quit}>
-              <Power className="size-[19px] shrink-0 opacity-80" />
-              {!collapsed && <span>Quit</span>}
-            </button>
-          </div>
+            </div>
+          )}
         </nav>
       </aside>
 
