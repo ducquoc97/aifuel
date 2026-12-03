@@ -1,7 +1,7 @@
 //! Ways an account enters the registry, and shared-item linking for profiles.
 
 use super::fsutil::create_private_dir;
-use super::spec::{Layout, Provider, Spec};
+use super::spec::{Layout, Provider, Spec, claude_login};
 use super::store::{Account, AddOutcome, Store};
 use std::path::Path;
 use std::process::Command;
@@ -20,22 +20,31 @@ pub fn snapshot_default(
     store.add_login(provider, &login, id)
 }
 
-/// Register a Codex `auth.json` snapshot file. The file is only read.
+/// Register a credential snapshot file (Codex `auth.json`, Claude
+/// `.credentials.json`). The file is only read. A loose Claude credential
+/// file carries no account record, so the account is named by asking the
+/// OAuth profile endpoint.
 pub fn import_file(
     store: &Store,
     provider: Provider,
     file: &Path,
     id: Option<&str>,
 ) -> Result<(Account, AddOutcome), String> {
-    if provider != Provider::Codex {
-        return Err("import supports codex auth.json files only".to_owned());
-    }
-    let _lock = store.lock()?;
     let spec = provider.spec();
-    let login = spec.read_login(&Layout {
-        credentials: file.to_path_buf(),
-        identity: file.to_path_buf(),
-    })?;
+    let login = match provider {
+        Provider::Codex => spec.read_login(&Layout {
+            credentials: file.to_path_buf(),
+            identity: file.to_path_buf(),
+        })?,
+        Provider::Claude => {
+            let credentials = std::fs::read(file)
+                .map_err(|error| format!("could not read {}: {error}", file.display()))?;
+            let account = super::cli::runtime()?
+                .block_on(super::quota::monitoring(store)?.claude_oauth_account(file))?;
+            claude_login(credentials, Some(account), file)?
+        }
+    };
+    let _lock = store.lock()?;
     store.add_login(provider, &login, id)
 }
 

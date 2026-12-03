@@ -167,21 +167,24 @@ impl Spec {
 fn read_claude(layout: &Layout) -> Result<Login, String> {
     let credentials = std::fs::read(&layout.credentials)
         .map_err(|error| format!("could not read {}: {error}", layout.credentials.display()))?;
-    let parsed: Value = serde_json::from_slice(&credentials).map_err(|error| {
-        format!(
-            "{} is not valid JSON: {error}",
-            layout.credentials.display()
-        )
-    })?;
-    let oauth = parsed.get("claudeAiOauth").ok_or_else(|| {
-        format!(
-            "{} has no claudeAiOauth login",
-            layout.credentials.display()
-        )
-    })?;
     let account = read_json(&layout.identity)
         .ok()
         .and_then(|config| config.get("oauthAccount").cloned());
+    claude_login(credentials, account, &layout.credentials)
+}
+
+/// A Claude login from its credential file bytes and, when known, the
+/// `oauthAccount` record naming it. `origin` only labels errors.
+pub fn claude_login(
+    credentials: Vec<u8>,
+    account: Option<Value>,
+    origin: &Path,
+) -> Result<Login, String> {
+    let parsed: Value = serde_json::from_slice(&credentials)
+        .map_err(|error| format!("{} is not valid JSON: {error}", origin.display()))?;
+    let oauth = parsed
+        .get("claudeAiOauth")
+        .ok_or_else(|| format!("{} has no claudeAiOauth login", origin.display()))?;
     let text = |value: Option<&Value>, key: &str| {
         value
             .and_then(|object| object.get(key))

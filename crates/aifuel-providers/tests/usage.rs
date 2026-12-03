@@ -178,6 +178,38 @@ async fn claude_collection_normalizes_usage_windows() {
     assert_eq!(report.providers[0].windows[0].remaining_percent, Some(75.0));
 }
 
+// A loose Claude credential snapshot (for example `.credentials_mxm.json`)
+// carries no accountUuid; importing it must name the account from the OAuth
+// profile, or two snapshots could not be told apart.
+#[tokio::test]
+async fn claude_oauth_account_names_a_loose_credential_snapshot() {
+    let home = TestHome::new();
+    let snapshot = home.path.join("credentials_other.json");
+    fs::write(
+        &snapshot,
+        r#"{"claudeAiOauth":{"accessToken":"test-token"}}"#,
+    )
+    .expect("snapshot should be writable");
+    let (endpoint, server) = start_fixed_server(
+        r#"{"account":{"uuid":"acct-1","email":"a@example.com","display_name":"A"},"organization":{"uuid":"org-1","name":"Org"}}"#,
+    );
+    let config = CollectionConfig {
+        claude_profile_url: endpoint,
+        ..CollectionConfig::default()
+    };
+    let monitoring =
+        ProviderMonitoring::new(&home.path, config).expect("provider monitoring should initialize");
+    let account = monitoring
+        .claude_oauth_account(&snapshot)
+        .await
+        .expect("profile should name the account");
+    server.join().expect("fixture server should finish");
+
+    assert_eq!(account["accountUuid"], "acct-1");
+    assert_eq!(account["emailAddress"], "a@example.com");
+    assert_eq!(account["organizationUuid"], "org-1");
+}
+
 #[tokio::test]
 async fn codex_collection_normalizes_rate_limit_windows_and_account() {
     let home = TestHome::new();

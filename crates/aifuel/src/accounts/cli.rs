@@ -29,7 +29,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
 fn print_help() {
     println!("Usage: aifuel account list [--json]");
     println!("       aifuel account add PROVIDER [--id ID] [--login]");
-    println!("       aifuel account import codex AUTH_JSON [--id ID]");
+    println!("       aifuel account import PROVIDER FILE [--id ID]");
     println!("       aifuel account switch PROVIDER ID|--best");
     println!("       aifuel account run ID|--auto [--provider P] -- COMMAND [ARGS...]");
     println!("       aifuel account remove PROVIDER ID");

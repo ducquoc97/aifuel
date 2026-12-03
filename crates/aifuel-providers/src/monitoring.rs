@@ -15,6 +15,8 @@ const HTTP_TIMEOUT: Duration = Duration::from_secs(15);
 #[derive(Debug, Clone)]
 pub struct CollectionConfig {
     pub claude_usage_url: String,
+    /// The OAuth profile endpoint naming the account behind a Claude token.
+    pub claude_profile_url: String,
     /// The claude.ai web-session organizations endpoint. The `claude-web`
     /// collector reads it to find the session's organization, then extends
     /// it with `/{uuid}/usage`.
@@ -34,6 +36,7 @@ impl Default for CollectionConfig {
     fn default() -> Self {
         Self {
             claude_usage_url: "https://api.anthropic.com/api/oauth/usage".to_owned(),
+            claude_profile_url: "https://api.anthropic.com/api/oauth/profile".to_owned(),
             claude_web_usage_url: "https://claude.ai/api/organizations".to_owned(),
             codex_usage_url: "https://chatgpt.com/backend-api/codex/usage".to_owned(),
             copilot_user_url: "https://api.github.com/copilot_internal/user".to_owned(),
@@ -52,6 +55,7 @@ impl CollectionConfig {
     pub fn from_environment() -> Self {
         let mut config = Self::default();
         replace_from_env(&mut config.claude_usage_url, "AIFUEL_CLAUDE_USAGE_URL");
+        replace_from_env(&mut config.claude_profile_url, "AIFUEL_CLAUDE_PROFILE_URL");
         replace_from_env(
             &mut config.claude_web_usage_url,
             "AIFUEL_CLAUDE_WEB_USAGE_URL",
@@ -128,6 +132,15 @@ impl ProviderMonitoring {
     /// Collect Claude usage for the credential file at `credentials`.
     pub async fn collect_claude_at(&self, credentials: &Path) -> aifuel_core::ProviderUsage {
         crate::claude::collect_at(self, credentials).await
+    }
+
+    /// The `oauthAccount` record Claude Code would store for the login in
+    /// the credential file at `credentials`, fetched from the OAuth profile.
+    pub async fn claude_oauth_account(
+        &self,
+        credentials: &Path,
+    ) -> Result<serde_json::Value, String> {
+        crate::claude::oauth_account(self, credentials).await
     }
 
     /// Collect Codex usage for the `auth.json` at `credentials`.
