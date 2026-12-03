@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { useHeaderActions } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -11,15 +11,20 @@ export function usePageHeader(onRefresh: () => Promise<unknown> | void) {
   const [status, setStatus] = useState<ReactNode>("Loading...");
   const [busy, setBusy] = useState(false);
 
+  // Callers pass inline functions; a ref keeps `refresh` stable so the
+  // header-actions effect does not re-run on every render.
+  const latest = useRef(onRefresh);
+  latest.current = onRefresh;
+
   const refresh = useCallback(async () => {
     setBusy(true);
     try {
-      await onRefresh();
+      await latest.current();
       setStatus("Updated " + new Date().toLocaleTimeString());
     } finally {
       setBusy(false);
     }
-  }, [onRefresh]);
+  }, []);
 
   useEffect(() => {
     setActions(
