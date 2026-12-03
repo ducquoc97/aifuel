@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useState } from "react";
 import { toast } from "sonner";
 import { Eye, EyeOff, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -189,7 +189,7 @@ export default function Accounts() {
     setRefreshing({ loading: false, until });
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     setActions(
       <>
         <PrivacyToggle />

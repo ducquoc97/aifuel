@@ -201,6 +201,7 @@ export default function Providers() {
     <section aria-label="Providers">
       <Segmented
         role="toggle"
+        segmentClass="min-w-[112px]"
         label="Filter by status"
         value={filter}
         onChange={(id) => setParams(id === "ready" ? {} : { status: id }, { replace: true })}

@@ -139,6 +139,7 @@ export default function Routes() {
       <div className="flex flex-wrap items-center justify-between gap-2.5">
         <Segmented
           role="tab"
+          segmentClass="min-w-[112px]"
           label="Route kinds"
           value={tab}
           onChange={switchTab}

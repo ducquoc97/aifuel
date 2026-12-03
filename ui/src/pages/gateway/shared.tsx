@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { RefreshCw } from "lucide-react";
 import { useHeaderActions } from "@/components/AppShell";
 import { Button } from "@/components/ui/button";
@@ -24,7 +24,9 @@ export function usePageHeader(onRefresh: () => Promise<unknown> | void, extra?: 
     }
   }, []);
 
-  useEffect(() => {
+  // Layout effect: the actions must be in the header before first paint,
+  // otherwise the search box visibly jumps when they mount.
+  useLayoutEffect(() => {
     setActions(
       <>
         {extra}

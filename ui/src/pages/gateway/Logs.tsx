@@ -111,7 +111,7 @@ export default function Logs() {
           <TableBody>
             {shown.length === 0 && (
               <TableRow>
-                <TableCell colSpan={7} className="py-5 text-center text-ink-48">
+                <TableCell colSpan={7} className="py-5 text-[13px] text-ink-48">
                   {entries.length ? "No matches." : "No requests yet."}
                 </TableCell>
               </TableRow>
