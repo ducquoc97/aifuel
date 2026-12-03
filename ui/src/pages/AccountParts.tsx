@@ -62,23 +62,17 @@ function RowShell({
   searchId,
   identity,
   actions,
-  active,
   children,
 }: {
   searchId: string;
   identity: ReactNode;
   actions?: ReactNode;
-  active?: boolean;
   children?: ReactNode;
 }) {
   return (
     <div
       data-search-id={searchId}
-      className={cn(
-        "group grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-3 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_7rem]",
-        // The tint bleeds past the row so its text stays aligned with the others.
-        active && "relative isolate before:absolute before:inset-y-0 before:-inset-x-3 before:-z-10 before:rounded-xl before:bg-ok/[0.07]",
-      )}
+      className="group grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-3 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_7rem]"
     >
       <div className="min-w-0">{identity}</div>
       <div className="flex items-center justify-end gap-1 md:col-start-3 md:row-start-1">{actions}</div>
@@ -167,11 +161,10 @@ export function AccountRow({
   return (
     <RowShell
       searchId={`account:${a.provider}:${a.id}`}
-      active={a.active}
       identity={
         <>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-            <span className={cn("text-[14px] tracking-[-0.011em]", a.active ? "font-semibold" : "font-medium")}>{name}</span>
+            <span className="text-[14px] font-medium tracking-[-0.011em]">{name}</span>
             {a.active && <ActiveMark />}
           </div>
           <div className="mt-0.5 text-xs text-ink-48">
@@ -194,11 +187,10 @@ export function UnsavedRow({ p, busy, onAdd }: { p: UsageProvider; busy: boolean
   return (
     <RowShell
       searchId={`account:${p.key}:unsaved`}
-      active
       identity={
         <>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
-            <span className="text-[14px] font-semibold tracking-[-0.011em]">Current login</span>
+            <span className="text-[14px] font-medium tracking-[-0.011em]">Current login</span>
             <ActiveMark suffix=" · not saved" />
           </div>
           <div className="mt-0.5 text-xs text-ink-48">
