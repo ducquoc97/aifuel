@@ -1,4 +1,4 @@
-import { matchesModel } from "@/lib/modelSearch";
+import { matchesModel, wholeWordHits } from "@/lib/modelSearch";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Monogram } from "@/components/Monogram";
@@ -66,9 +66,11 @@ export function buildRows(
   const q = query.trim().toLowerCase();
   const rows: Row[] = [];
   if (scope) {
-    const models = modelsOf(entries, scope).filter(
-      (e) => matchesModel(query, e.id, e.label),
-    );
+    const models = modelsOf(entries, scope)
+      .filter((e) => matchesModel(query, e.id, e.label))
+      .map((e, i) => ({ e, i, w: wholeWordHits(query, e.id, e.label) }))
+      .sort((x, y) => y.w - x.w || x.i - y.i)
+      .map((x) => x.e);
     if (!q) rows.push({ kind: "model", agent: scope, model: "", showAgent: false });
     for (const entry of models.slice(0, MAX_ROWS)) {
       rows.push({
@@ -112,8 +114,8 @@ export function buildRows(
       (e) =>
         e.id?.includes("/") && matchesModel(query, e.id, e.label),
     )
-    .map((e, i) => ({ e, i, p: Number(e.id.toLowerCase().startsWith(q)) }))
-    .sort((x, y) => y.p - x.p || byFreshness(x.e, y.e) || x.i - y.i)
+    .map((e, i) => ({ e, i, p: Number(e.id.toLowerCase().startsWith(q)), w: wholeWordHits(query, e.id, e.label) }))
+    .sort((x, y) => y.p - x.p || y.w - x.w || byFreshness(x.e, y.e) || x.i - y.i)
     .slice(0, MAX_ROWS);
   const agents = integrations.filter((a) => a.toLowerCase().includes(q));
   if (agents.length) {

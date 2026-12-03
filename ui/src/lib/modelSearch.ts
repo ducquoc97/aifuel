@@ -8,3 +8,11 @@ export function matchesModel(query: string, id: string, label = ""): boolean {
   const hay = `${norm(id)} ${norm(label)}`;
   return words.every((w) => hay.includes(w));
 }
+
+// How many query words match whole segments ("5-2" in "fable-5-2", not in
+// "4-5-20251101"); used to rank exact hits above partial ones.
+export function wholeWordHits(query: string, id: string, label = ""): number {
+  const words = query.toLowerCase().split(/\s+/).map(norm).filter(Boolean);
+  const hay = `-${norm(id)}-${norm(label)}-`;
+  return words.filter((w) => hay.includes(`-${w}-`)).length;
+}
