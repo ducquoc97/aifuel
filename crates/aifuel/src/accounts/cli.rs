@@ -35,10 +35,11 @@ fn print_help() {
     println!("       aifuel account remove PROVIDER ID");
     println!("       aifuel account auto [--threshold N] [--interval 60s] [--once]");
     println!();
-    println!("Manage several Claude Code and Codex CLI logins. PROVIDER is claude or codex.");
+    println!("Manage several Claude Code, Codex CLI and GitHub Copilot logins. PROVIDER is claude, codex or copilot.");
     println!("add snapshots the current default login; --login signs a new one in instead.");
     println!("switch makes an account the default login. Claude Code picks the new login");
-    println!("up on its next request; Codex needs a restart (codex resume --last).");
+    println!("up on its next request; Codex and Copilot need a restart (codex resume --last,");
+    println!("copilot --continue).");
     println!("run keeps the default login untouched and, when the session hits its quota,");
     println!("moves to the best other account and resumes the same conversation.");
 }
@@ -60,7 +61,7 @@ fn list(args: &[String]) -> Result<u8, String> {
         return Ok(0);
     }
     if views.is_empty() {
-        println!("No accounts registered. Run `aifuel account add claude` or `codex`.");
+        println!("No accounts registered. Run `aifuel account add claude`, `codex` or `copilot`.");
         return Ok(0);
     }
     let mut current = None;
@@ -217,7 +218,7 @@ fn remove(args: &[String]) -> Result<u8, String> {
 }
 
 pub(super) fn parse_provider(value: Option<&String>) -> Result<Provider, String> {
-    Provider::parse(value.ok_or("a provider (claude or codex) is required")?)
+    Provider::parse(value.ok_or("a provider (claude, codex or copilot) is required")?)
 }
 
 pub(super) fn runtime() -> Result<tokio::runtime::Runtime, String> {

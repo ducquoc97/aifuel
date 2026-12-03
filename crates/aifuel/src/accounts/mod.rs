@@ -5,6 +5,7 @@
 pub mod api;
 mod auto;
 pub mod cli;
+mod copilot;
 mod fsutil;
 mod ops;
 pub mod quota;

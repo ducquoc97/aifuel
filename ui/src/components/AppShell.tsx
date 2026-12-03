@@ -57,7 +57,7 @@ export const NAV: NavItem[] = [
   { to: "/gateway/logs", nav: "logs", label: "Logs", icon: ScrollText, group: "gateway",
     title: "Request Log", desc: "Latest gateway requests, newest first." },
   { to: "/accounts", nav: "accounts", label: "Accounts", icon: Users, group: "manage",
-    title: "Accounts", desc: "Claude Code and Codex CLI logins: quota per account, switch the default login." },
+    title: "Accounts", desc: "Claude Code, Codex and Copilot CLI logins: quota per account, switch the default login." },
   { to: "/credentials", nav: "credentials", label: "Credentials", icon: KeyRound, group: "manage",
     title: "Credentials", desc: "Store API keys or session credentials for integrations." },
 ];

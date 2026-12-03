@@ -452,3 +452,74 @@ fn codex_relaunch_keeps_the_users_options_and_drops_the_prompt() {
         ["-c", "k=v", "--yolo", "-m", "gpt"]
     );
 }
+
+fn write_copilot_config(store: &Store, active: &str) {
+    let users = ["alice", "bob"];
+    let tokens: serde_json::Map<String, Value> = users
+        .iter()
+        .map(|user| {
+            (
+                format!("https://github.com:{user}"),
+                json!(format!("tok-{user}")),
+            )
+        })
+        .collect();
+    let auth: serde_json::Map<String, Value> = users
+        .iter()
+        .map(|user| {
+            (
+                format!("https://github.com:{user}:github"),
+                json!({"token": format!("auth-{user}")}),
+            )
+        })
+        .collect();
+    let config = json!({
+        "trustedFolders": ["/work"],
+        "copilotTokens": tokens,
+        "authTokens": auth,
+        "lastLoggedInUser": {"host": "https://github.com", "login": active},
+        "loggedInUsers": users.iter().map(|u| json!({"host": "https://github.com", "login": u})).collect::<Vec<_>>(),
+    });
+    let dir = store.home().join(".copilot");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("config.json"),
+        format!("// managed automatically\n{config}"),
+    )
+    .unwrap();
+}
+
+#[test]
+fn copilot_switch_changes_only_the_active_user_and_a_profile_holds_one_user() {
+    let store = scratch();
+    write_copilot_config(&store, "alice");
+    snapshot_default(&store, Provider::Copilot, None).unwrap();
+    write_copilot_config(&store, "bob");
+    snapshot_default(&store, Provider::Copilot, None).unwrap();
+
+    let profile = fs::read_to_string(
+        store
+            .profile_dir(Provider::Copilot, "alice")
+            .join("config.json"),
+    )
+    .unwrap();
+    assert!(profile.contains("tok-alice") && profile.contains("auth-alice"));
+    assert!(
+        !profile.contains("bob"),
+        "a profile must not carry other users' tokens"
+    );
+
+    let report = switch(&store, Provider::Copilot, "alice").unwrap();
+    assert_eq!(
+        report.previous.map(|account| account.id).as_deref(),
+        Some("bob")
+    );
+    let raw = fs::read_to_string(store.home().join(".copilot/config.json")).unwrap();
+    assert!(raw.starts_with("// managed automatically\n"));
+    let config: Value =
+        serde_json::from_str(&raw.lines().skip(1).collect::<Vec<_>>().join("\n")).unwrap();
+    assert_eq!(config["lastLoggedInUser"]["login"], "alice");
+    assert_eq!(config["trustedFolders"], json!(["/work"]));
+    assert_eq!(config["copilotTokens"]["https://github.com:bob"], "tok-bob");
+    assert_eq!(config["loggedInUsers"].as_array().unwrap().len(), 2);
+}

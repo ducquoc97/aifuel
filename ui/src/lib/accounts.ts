@@ -9,7 +9,7 @@ export interface AccountWindow {
 }
 
 export interface AccountView {
-  provider: "claude" | "codex";
+  provider: "claude" | "codex" | "copilot";
   id: string;
   label: string;
   active: boolean;
@@ -26,6 +26,7 @@ export interface AccountsResponse {
 export const PROVIDER_TITLE: Record<AccountView["provider"], string> = {
   claude: "Claude Code",
   codex: "Codex CLI",
+  copilot: "GitHub Copilot",
 };
 
 interface CardResult {
@@ -63,7 +64,7 @@ export function accountCards(
     cards.push(...own.map(accountCard));
   }
   // Accounts whose provider has no default-login card yet still show.
-  for (const key of ["claude", "codex"] as const) {
+  for (const key of ["claude", "codex", "copilot"] as const) {
     const own = registered.filter((a) => a.provider === key);
     if (!expanded.has(key) && own.length) cards.push(...own.map(accountCard));
   }

@@ -12,7 +12,7 @@ import {
 } from "@/lib/accounts";
 import { WindowRow, anchorPeriod } from "@/pages/Usage";
 
-// Accounts page: every registered Claude Code / Codex CLI login with its
+// Accounts page: every registered Claude Code / Codex CLI / GitHub Copilot login with its
 // quota, mirroring `aifuel account list|switch|remove|add`. The responses
 // never carry credentials; switching rewrites the default login on disk.
 
@@ -23,7 +23,7 @@ interface SwitchResult {
   resume: string;
 }
 
-const PROVIDERS = ["claude", "codex"] as const;
+const PROVIDERS = ["claude", "codex", "copilot"] as const;
 
 function AccountRow({
   a,
@@ -116,8 +116,8 @@ export default function Accounts() {
   return (
     <div className="flex flex-col gap-6 pb-10">
       <p className="m-0 max-w-[640px] text-[13px] leading-[1.45] text-ink-48">
-        Switching rewrites the default login. Claude Code picks it up on its next request; Codex needs a restart
-        (<code>codex resume --last</code>). To run another account side by side without touching the default,
+        Switching rewrites the default login. Claude Code picks it up on its next request; Codex and Copilot need a restart
+        (<code>codex resume --last</code>, <code>copilot --continue</code>). To run another account side by side without touching the default,
         use <code>aifuel account run ID -- claude</code>.
       </p>
       {PROVIDERS.map((provider) => {

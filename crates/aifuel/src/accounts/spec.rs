@@ -1,4 +1,4 @@
-//! The two supported harnesses, modeled as one table: where each keeps its
+//! The supported harnesses, modeled as one table: where each keeps its
 //! login, how an identity is read from it, and how it resumes a session.
 
 use super::fsutil::{process_tree, read_json, write_private};
@@ -14,9 +14,10 @@ use std::time::SystemTime;
 pub enum Provider {
     Claude,
     Codex,
+    Copilot,
 }
 
-pub const PROVIDERS: [Provider; 2] = [Provider::Claude, Provider::Codex];
+pub const PROVIDERS: [Provider; 3] = [Provider::Claude, Provider::Codex, Provider::Copilot];
 
 /// One harness's login, read out of its files.
 #[derive(Debug, Clone)]
@@ -74,7 +75,7 @@ pub struct Spec {
     pub shared: Shared,
     default_dir: &'static str,
     read_login: fn(&Layout) -> Result<Login, String>,
-    write_identity: fn(&Layout, &Login) -> Result<(), String>,
+    write_login: fn(&Layout, &Login) -> Result<(), String>,
     default_layout: fn(&Path) -> Layout,
     profile_layout: fn(&Path) -> Layout,
 }
@@ -99,7 +100,7 @@ static CLAUDE: Spec = Spec {
     ]),
     default_dir: ".claude",
     read_login: read_claude,
-    write_identity: write_claude_identity,
+    write_login: write_claude_login,
     default_layout: |home| Layout {
         credentials: home.join(".claude/.credentials.json"),
         identity: home.join(".claude.json"),
@@ -149,10 +150,46 @@ static CODEX: Spec = Spec {
     },
     default_dir: ".codex",
     read_login: read_codex,
-    write_identity: |_, _| Ok(()),
+    write_login: |layout, login| write_private(&layout.credentials, &login.credentials),
     default_layout: |home| codex_layout(home.join(".codex/auth.json")),
     profile_layout: |dir| codex_layout(dir.join("auth.json")),
 };
+
+static COPILOT: Spec = Spec {
+    provider: Provider::Copilot,
+    name: "GitHub Copilot",
+    env_var: "COPILOT_HOME",
+    login_command: &["copilot", "login"],
+    // Not observed: treat a switch as needing a restart.
+    live_reload: false,
+    resume_args: |id| match id {
+        Some(id) => vec![format!("--resume={id}")],
+        None => vec!["--continue".to_owned()],
+    },
+    value_options: None,
+    open_session: |_| None,
+    shared: Shared::Only(&[
+        "settings.json",
+        "mcp-config.json",
+        "AGENTS.md",
+        "hooks",
+        "installed-plugins",
+        "session-state",
+        "session-store.db",
+    ]),
+    default_dir: ".copilot",
+    read_login: super::copilot::read_login,
+    write_login: super::copilot::write_login,
+    default_layout: |home| copilot_layout(home.join(".copilot/config.json")),
+    profile_layout: |dir| copilot_layout(dir.join("config.json")),
+};
+
+fn copilot_layout(file: PathBuf) -> Layout {
+    Layout {
+        credentials: file.clone(),
+        identity: file,
+    }
+}
 
 fn codex_layout(file: PathBuf) -> Layout {
     Layout {
@@ -166,6 +203,7 @@ impl Provider {
         match self {
             Self::Claude => &CLAUDE,
             Self::Codex => &CODEX,
+            Self::Copilot => &COPILOT,
         }
     }
 
@@ -173,6 +211,7 @@ impl Provider {
         match self {
             Self::Claude => "claude",
             Self::Codex => "codex",
+            Self::Copilot => "copilot",
         }
     }
 
@@ -180,7 +219,7 @@ impl Provider {
         PROVIDERS
             .into_iter()
             .find(|provider| provider.as_str() == value)
-            .ok_or_else(|| format!("unknown provider {value:?}; use claude or codex"))
+            .ok_or_else(|| format!("unknown provider {value:?}; use claude, codex or copilot"))
     }
 }
 
@@ -204,8 +243,7 @@ impl Spec {
 
     /// Write the login's credential file and identity record into `layout`.
     pub fn write_login(&self, layout: &Layout, login: &Login) -> Result<(), String> {
-        write_private(&layout.credentials, &login.credentials)?;
-        (self.write_identity)(layout, login)
+        (self.write_login)(layout, login)
     }
 }
 
@@ -253,7 +291,8 @@ pub fn claude_login(
 
 /// Patch only `oauthAccount`: Claude rewrites the rest of `.claude.json`
 /// constantly, so everything else is carried over untouched.
-fn write_claude_identity(layout: &Layout, login: &Login) -> Result<(), String> {
+fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
+    write_private(&layout.credentials, &login.credentials)?;
     let Some(account) = &login.oauth_account else {
         return Ok(());
     };

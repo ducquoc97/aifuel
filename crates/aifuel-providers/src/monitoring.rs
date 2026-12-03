@@ -148,6 +148,12 @@ impl ProviderMonitoring {
         crate::codex::collect_at(self, credentials).await
     }
 
+    /// Collect Copilot usage for the signed-in user of the `config.json` at
+    /// `credentials`.
+    pub async fn collect_copilot_at(&self, credentials: &Path) -> aifuel_core::ProviderUsage {
+        crate::copilot::collect_at(self, credentials).await
+    }
+
     /// Attach the runtime Integration set so integrations declaring a
     /// Monitoring Collection Contract produce typed observations alongside
     /// the catalog-provider collection.

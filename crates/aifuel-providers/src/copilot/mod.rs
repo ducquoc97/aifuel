@@ -5,6 +5,7 @@ use crate::usage_helpers::{
 use aifuel_core::{ProviderKey, ProviderUsage, QuotaWindow};
 use serde_json::Value;
 use std::fs;
+use std::path::Path;
 
 mod agent_run;
 pub(crate) use agent_run::ADAPTER as AGENT_RUN_ADAPTER;
@@ -18,28 +19,50 @@ pub(crate) fn collect(service: &ProviderMonitoring) -> MonitoringFuture<'_> {
     Box::pin(collect_live(service))
 }
 
-async fn collect_live(service: &ProviderMonitoring) -> ProviderUsage {
-    let path = service.home_dir.join(".copilot/config.json");
-    let raw = match fs::read_to_string(&path) {
-        Ok(raw) => raw,
-        Err(error) => return ProviderUsage::error(ProviderKey::Copilot, error.to_string()),
-    };
+/// Parse Copilot's `config.json`, which opens with `//` comment lines.
+pub fn parse_config(raw: &str) -> Result<Value, String> {
     let cleaned = raw
         .lines()
         .filter(|line| !line.trim_start().starts_with("//"))
         .collect::<Vec<_>>()
         .join("\n");
-    let config: Value = match serde_json::from_str(&cleaned) {
-        Ok(value) => value,
+    serde_json::from_str(&cleaned).map_err(|error| error.to_string())
+}
+
+/// The `copilotTokens` key (`host:login`) of the signed-in user. The CLI
+/// records it in `lastLoggedInUser`; without that, the first token is used.
+pub fn active_token_key(config: &Value) -> Option<String> {
+    let tokens = config.get("copilotTokens")?.as_object()?;
+    let last = config.get("lastLoggedInUser");
+    let named = |field: &str| last?.get(field)?.as_str();
+    if let (Some(host), Some(login)) = (named("host"), named("login")) {
+        let key = format!("{host}:{login}");
+        if tokens.get(&key).is_some_and(Value::is_string) {
+            return Some(key);
+        }
+    }
+    tokens
+        .iter()
+        .find_map(|(key, token)| token.is_string().then(|| key.to_owned()))
+}
+
+async fn collect_live(service: &ProviderMonitoring) -> ProviderUsage {
+    collect_at(service, &service.home_dir.join(".copilot/config.json")).await
+}
+
+pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> ProviderUsage {
+    let raw = match fs::read_to_string(path) {
+        Ok(raw) => raw,
         Err(error) => return ProviderUsage::error(ProviderKey::Copilot, error.to_string()),
     };
-    let Some(tokens) = config.get("copilotTokens").and_then(Value::as_object) else {
-        return ProviderUsage::error(ProviderKey::Copilot, "No Copilot-specific token found");
+    let config = match parse_config(&raw) {
+        Ok(value) => value,
+        Err(error) => return ProviderUsage::error(ProviderKey::Copilot, error),
     };
-    let Some((account_id, token)) = tokens
-        .iter()
-        .find_map(|(account, token)| token.as_str().map(|token| (account.to_owned(), token)))
-    else {
+    let Some((account_id, token)) = active_token_key(&config).and_then(|key| {
+        let token = config["copilotTokens"][&key].as_str()?.to_owned();
+        Some((key, token))
+    }) else {
         return ProviderUsage::error(ProviderKey::Copilot, "No Copilot-specific token found");
     };
     let mut data = None;
