@@ -19,6 +19,16 @@ pub(super) const CLAUDE_ALIASES: &[(&str, &str)] = &[
     ("fable", "Fable (latest)"),
 ];
 
+/// The levels `claude --effort` accepts. Haiku models take none.
+const CLAUDE_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+
+fn claude_efforts(id: &str) -> Vec<String> {
+    if id.contains("haiku") {
+        return Vec::new();
+    }
+    CLAUDE_EFFORTS.iter().map(|e| (*e).to_owned()).collect()
+}
+
 /// Ids that never serve a chat selector.
 const NON_CHAT: &[&str] = &[
     "embed",
@@ -180,7 +190,7 @@ pub(super) fn from_claude(config: Option<&Value>) -> Vec<DeclaredModel> {
         .map(|(id, label)| DeclaredModel::Full {
             id: (*id).to_owned(),
             label: Some((*label).to_owned()),
-            efforts: Vec::new(),
+            efforts: claude_efforts(id),
             default_effort: None,
             released: None,
             latest: true,
@@ -200,7 +210,9 @@ pub(super) fn from_claude(config: Option<&Value>) -> Vec<DeclaredModel> {
                     .get("label")
                     .and_then(Value::as_str)
                     .map(str::to_owned);
-                models.push(discovered(value.to_owned(), label));
+                let mut model = discovered(value.to_owned(), label);
+                set_efforts(&mut model, claude_efforts(value));
+                models.push(model);
             }
         }
     }
@@ -210,7 +222,11 @@ pub(super) fn from_claude(config: Option<&Value>) -> Vec<DeclaredModel> {
     {
         let mut ids: Vec<&String> = costs.keys().collect();
         ids.sort_by(|a, b| b.cmp(a));
-        models.extend(ids.into_iter().map(|id| discovered(id.clone(), None)));
+        models.extend(ids.into_iter().map(|id| {
+            let mut model = discovered(id.clone(), None);
+            set_efforts(&mut model, claude_efforts(id));
+            model
+        }));
     }
     let mut seen = BTreeSet::new();
     models.retain(|model| seen.insert(model.id().to_owned()));
@@ -336,6 +352,9 @@ mod tests {
             ]
         );
         assert!(models[0].latest() && !models[4].latest());
+        assert_eq!(models[0].efforts(), CLAUDE_EFFORTS);
+        assert!(models[2].efforts().is_empty(), "haiku takes no effort");
+        assert_eq!(models[5].efforts(), CLAUDE_EFFORTS);
         assert_eq!(
             ids(&from_claude(None)),
             ["opus", "sonnet", "haiku", "fable"]
