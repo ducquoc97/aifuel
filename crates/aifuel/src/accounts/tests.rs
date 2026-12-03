@@ -612,3 +612,13 @@ fn rename_moves_the_profile_keeps_the_login_and_refuses_clashes() {
             .is_ok()
     );
 }
+
+#[test]
+fn bare_account_prints_help_with_list_first_instead_of_listing() {
+    let usage: Vec<&str> = super::cli::HELP.lines().take(2).collect();
+    assert_eq!(usage[0], "Usage: aifuel account list [--json]");
+    assert!(usage[1].contains("account add"));
+    assert!(super::cli::HELP.contains("Examples:"));
+    // No store or network access: help works with no HOME or config at all.
+    assert_eq!(super::cli::run(&[]), Ok(0));
+}

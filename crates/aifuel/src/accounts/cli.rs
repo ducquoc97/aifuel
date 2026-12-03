@@ -13,13 +13,7 @@ const COMMANDS: [&str; 8] = [
 pub fn run(args: &[String]) -> Result<u8, String> {
     let rest = &args[args.len().min(1)..];
     let command = match args.first().map(String::as_str) {
-        None => {
-            list(&[])?;
-            println!();
-            print_quick_help();
-            return Ok(0);
-        }
-        Some("--help" | "-h" | "help") => {
+        Some("--help" | "-h" | "help") | None => {
             print_help();
             return Ok(0);
         }
@@ -57,43 +51,39 @@ pub fn run(args: &[String]) -> Result<u8, String> {
     }
 }
 
-fn print_quick_help() {
-    println!(
-        "Next: aifuel account switch ID | add PROVIDER | rename OLD NEW | --help for all commands"
-    );
-}
+pub(super) const HELP: &str = "\
+Usage: aifuel account list [--json]
+       aifuel account add [claude|codex|copilot] [--id ID] [--login]
+       aifuel account import [claude|codex|copilot] FILE [--id ID]
+       aifuel account switch [claude|codex|copilot] ID|--best
+       aifuel account rename [claude|codex|copilot] OLD NEW
+       aifuel account remove [claude|codex|copilot] ID
+       aifuel account run ID|--auto [--provider claude|codex|copilot] -- COMMAND [ARGS...]
+       aifuel account auto [--threshold N] [--interval 60s] [--once]
+
+Manage several Claude Code, Codex CLI and GitHub Copilot logins.
+list shows every account with its quota.
+The provider is optional wherever the ID is unique across providers, and
+accepts aliases (anthropic, claude-code, openai) in any letter case.
+add snapshots the current default login; --login signs a new one in instead.
+The ID is derived from the email (will.nguyen@x.com -> will-nguyen);
+change it any time with rename.
+switch makes an account the default login. Claude Code picks the new login
+up on its next request; Codex and Copilot need a restart (codex resume --last,
+copilot --continue).
+run keeps the default login untouched and, when the session hits its quota,
+moves to the best other account and resumes the same conversation.
+
+Examples:
+  aifuel account list                  show accounts and quota
+  aifuel account add claude            register the current Claude login
+  aifuel account rename quoc work      rename account quoc to work
+  aifuel account switch work           make it the default login
+  aifuel account run work -- claude    run Claude on it without switching
+Aliases: ls = list, rm = remove, use = switch, mv = rename.";
 
 fn print_help() {
-    println!("Usage: aifuel account                              (list accounts)");
-    println!("       aifuel account list [--json]");
-    println!("       aifuel account add [claude|codex|copilot] [--id ID] [--login]");
-    println!("       aifuel account import [claude|codex|copilot] FILE [--id ID]");
-    println!("       aifuel account switch [claude|codex|copilot] ID|--best");
-    println!("       aifuel account rename [claude|codex|copilot] OLD NEW");
-    println!("       aifuel account remove [claude|codex|copilot] ID");
-    println!(
-        "       aifuel account run ID|--auto [--provider claude|codex|copilot] -- COMMAND [ARGS...]"
-    );
-    println!("       aifuel account auto [--threshold N] [--interval 60s] [--once]");
-    println!();
-    println!("Manage several Claude Code, Codex CLI and GitHub Copilot logins.");
-    println!("The provider is optional wherever the ID is unique across providers, and");
-    println!("accepts aliases (anthropic, claude-code, openai) in any letter case.");
-    println!("add snapshots the current default login; --login signs a new one in instead.");
-    println!("The ID is derived from the email (will.nguyen@x.com -> will-nguyen);");
-    println!("change it any time with rename.");
-    println!("switch makes an account the default login. Claude Code picks the new login");
-    println!("up on its next request; Codex and Copilot need a restart (codex resume --last,");
-    println!("copilot --continue).");
-    println!("run keeps the default login untouched and, when the session hits its quota,");
-    println!("moves to the best other account and resumes the same conversation.");
-    println!();
-    println!("Examples:");
-    println!("  aifuel account add claude            register the current Claude login");
-    println!("  aifuel account rename quoc work      rename account quoc to work");
-    println!("  aifuel account switch work           make it the default login");
-    println!("  aifuel account run work -- claude    run Claude on it without switching");
-    println!("Aliases: ls = list, rm = remove, use = switch, mv = rename.");
+    println!("{HELP}");
 }
 
 fn list(args: &[String]) -> Result<u8, String> {

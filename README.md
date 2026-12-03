@@ -31,7 +31,7 @@ Set `BIN_DIR=/usr/local/bin` (or `-BinDir` on Windows) to change the target. The
 | `aifuel --text` | Colored terminal summary, good over SSH |
 | `aifuel --json` | Stable normalized JSON for scripts and status bars (tmux, polybar, starship) |
 | `aifuel run --provider ID\|auto --prompt "..."` | Run a prompt through a provider CLI. `auto` picks the one with the most quota left |
-| `aifuel account [list\|add\|import\|switch\|rename\|remove\|run\|auto]` | Several Claude Code, Codex and GitHub Copilot logins, each with its own quota; PROVIDER is optional when the ID is unique (`aifuel account switch mxm`), `rename` changes an auto-assigned ID |
+| `aifuel account list\|add\|import\|switch\|rename\|remove\|run\|auto` | Several Claude Code, Codex and GitHub Copilot logins, each with its own quota (`aifuel account list`; bare `aifuel account` prints help); PROVIDER is optional when the ID is unique (`aifuel account switch mxm`), `rename` changes an auto-assigned ID |
 | `aifuel auth list\|set-key\|set-session\|remove` | Stored API keys and browser-session credentials. `set-admin` sets the dashboard password |
 | `aifuel mcp [execution\|gateway\|setup\|servers]` | MCP servers for status, agent runs and an external-server gateway |
 | `aifuel profile ...` / `aifuel model ...` | Saved run defaults and the cached model catalog |
