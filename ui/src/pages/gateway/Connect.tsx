@@ -1,12 +1,14 @@
 import { Fragment, useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import { apiGet } from "@/lib/api";
-import { Card } from "@/components/ui/card";
 import { CopyButton, Msg, usePageHeader } from "./shared";
 import { cn } from "@/lib/utils";
 
 // Connect: endpoints and one client snippet at a time. Snippets are
 // built against the real origin so the pasted config works verbatim.
+
+// Endpoint copies stay quiet; the snippet copy is the page's one primary action.
+const QUIET_BTN = "border-[0.5px] border-line bg-transparent text-ink hover:bg-ink/[0.06]";
 
 const ORIGIN = window.location.origin;
 
@@ -119,12 +121,9 @@ export default function Connect() {
   return (
     <section aria-label="Connect">
       {hasKeys === false && (
-        <div role="status" className="mb-3.5 flex flex-wrap items-center justify-between gap-3 rounded-[11px] border-[0.5px] border-warn/40 bg-warn-tint px-[18px] py-3">
-          <div className="text-[13px] font-semibold text-warn">No keys yet - /v1 is open to any local client.</div>
-          <Link
-            to="/keys?tab=gateway"
-            className="inline-flex items-center rounded-full bg-canvas px-3.5 py-[7px] text-[12.5px] font-semibold text-ink hover:bg-ink/[0.06]"
-          >
+        <div role="status" className="mb-6 flex flex-wrap items-center justify-between gap-3 border-b-[0.5px] border-hairline pb-3 text-[13px] text-ink-80">
+          <span>No keys yet - /v1 is open to any local client.</span>
+          <Link to="/keys?tab=gateway" className="text-[12.5px] font-medium text-ink underline underline-offset-4 hover:text-ink-80">
             Create a key
           </Link>
         </div>
@@ -132,21 +131,19 @@ export default function Connect() {
 
       {/* Hidden until the key check settles so the open-auth banner cannot push content down. */}
       <div className={hasKeys === null && !error ? "invisible" : undefined}>
-        <Card className="px-[18px] py-1">
-          {endpoints.map((e, i) => (
-            <div key={e.label} className={cn("flex flex-wrap items-center justify-between gap-3 py-3", i > 0 && "border-t-[0.5px] border-hairline")}>
+        <div className="divide-y divide-hairline border-y-[0.5px] border-hairline">
+          {endpoints.map((e) => (
+            <div key={e.label} className="flex flex-wrap items-center justify-between gap-3 py-3.5">
               <div className="min-w-[240px] flex-1">
-                <div className="text-[13px] font-semibold tracking-[-0.006em]">{e.label}</div>
-                <code className="mt-1.5 block select-all break-all rounded-lg border-[0.5px] border-line bg-pearl px-3 py-2 font-mono text-[12.5px] text-ink">
-                  {e.url}
-                </code>
+                <div className="text-[12.5px] text-ink-48">{e.label}</div>
+                <code className="mt-1 block select-all break-all font-mono text-[13px] text-ink">{e.url}</code>
               </div>
-              <CopyButton text={e.url} />
+              <CopyButton text={e.url} className={QUIET_BTN} />
             </div>
           ))}
-        </Card>
+        </div>
 
-        <div role="tablist" aria-label="Client" className="mt-5 flex flex-wrap gap-1.5">
+        <div role="tablist" aria-label="Client" className="mt-8 flex flex-wrap gap-x-5 gap-y-1 border-b-[0.5px] border-hairline">
           {CLIENT_CARDS.map((c, i) => (
             <button
               key={c.name}
@@ -155,30 +152,30 @@ export default function Connect() {
               aria-selected={client === i}
               onClick={() => setClient(i)}
               className={cn(
-                "rounded-full px-3.5 py-1.5 text-[12.5px] font-medium transition-colors",
-                client === i ? "bg-accent text-on-accent font-semibold" : "bg-ink/[0.04] text-ink-80 hover:bg-ink/[0.08]",
+                "-mb-px border-b-2 py-2 text-[13px] transition-colors",
+                client === i ? "border-ink font-semibold text-ink" : "border-transparent text-ink-48 hover:text-ink",
               )}
             >
               {c.name}
             </button>
           ))}
         </div>
-        <Card className="mt-2.5 min-w-0 px-[18px] py-3.5">
+        <div className="mt-4 min-w-0">
           <div className="flex items-center justify-between gap-2">
-            <span className="text-sm font-semibold tracking-[-0.008em]">{spec.name}</span>
-            <CopyButton text={spec.snippet(ORIGIN)} />
+            <span className="text-[13px] text-ink-48">{spec.name}</span>
+            <CopyButton text={spec.snippet(ORIGIN)} label="Copy snippet" className="bg-accent text-on-accent hover:bg-accent-hover" />
           </div>
-          <pre className="mt-2.5 overflow-x-auto whitespace-pre rounded-lg border-[0.5px] border-line bg-pearl px-3 py-2.5 font-mono text-[11.5px] leading-[1.5] text-ink">
+          <pre className="mt-2.5 overflow-x-auto whitespace-pre border-y-[0.5px] border-hairline py-3 font-mono text-[11.5px] leading-[1.5] text-ink">
             <code>{spec.snippet(ORIGIN)}</code>
           </pre>
-        </Card>
+        </div>
 
-        <details className="group mt-5 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3 shadow-[var(--shadow-card)]">
-          <summary className="cursor-pointer text-[13px] font-semibold tracking-[-0.006em] marker:text-ink-48">Model names</summary>
+        <details className="group mt-6 border-y-[0.5px] border-hairline py-3">
+          <summary className="cursor-pointer text-[13px] text-ink-80 marker:text-ink-48">Model names</summary>
           <dl className="m-0 mt-2.5 grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-[12.5px] text-ink-80">
             {MODEL_NAMES.map(([name, meaning]) => (
               <Fragment key={name}>
-                <dt><code className="rounded bg-ink/[0.04] px-1 text-xs">{name}</code></dt>
+                <dt><code className="font-mono text-xs text-ink">{name}</code></dt>
                 <dd className="m-0 text-ink-48">{meaning}</dd>
               </Fragment>
             ))}

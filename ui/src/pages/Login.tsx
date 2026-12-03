@@ -48,10 +48,10 @@ export default function Login() {
 
   return (
     <main className="grid bg-parchment min-h-screen place-items-center">
-      <div className="w-[min(360px,calc(100vw-32px))] rounded-[18px] border border-line bg-canvas px-7 py-8 shadow-[var(--shadow-card)]">
+      <div className="w-[min(360px,calc(100vw-32px))] border-y-[0.5px] border-hairline px-1 py-8">
         <div className="mb-1.5 flex items-center gap-2.5 text-[15px] font-semibold">
-          <span className="flex size-[30px] items-center justify-center rounded-lg bg-accent">
-            <Fuel className="size-4 text-on-accent" />
+          <span className="flex size-[30px] items-center justify-center rounded-lg border-[0.5px] border-line">
+            <Fuel className="size-4 text-ink" />
           </span>
           aifuel
         </div>
@@ -68,7 +68,7 @@ export default function Login() {
             required
             value={password}
             onChange={(e) => setPassword(e.target.value)}
-            className="w-full rounded-lg border border-line bg-canvas px-3 py-2.5 focus:border-accent focus:outline-none focus:ring-[3px] focus:ring-accent/15"
+            className="w-full rounded-lg border border-line bg-canvas px-3 py-2.5 focus:border-ink focus:outline-none"
           />
           <button
             type="submit"
@@ -78,7 +78,7 @@ export default function Login() {
             {busy ? "Signing in…" : "Sign in"}
           </button>
           {error && (
-            <div role="alert" className="mt-3.5 rounded-lg bg-err-tint px-3 py-2 text-err">
+            <div role="alert" className="mt-3.5 text-err">
               {error}
             </div>
           )}
