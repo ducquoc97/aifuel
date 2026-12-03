@@ -3,11 +3,9 @@ import { toast } from "sonner";
 import { apiGet, apiPost } from "@/lib/api";
 import { fmtDate } from "@/lib/format";
 import { useModels } from "@/lib/models";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { RowMenu } from "@/components/RowMenu";
 import { TagInput } from "@/components/TagInput";
 import { CopyButton, Msg, usePageHeader } from "./shared";
 import { cn } from "@/lib/utils";
@@ -110,14 +108,14 @@ export default function Keys() {
   return (
     <section aria-label="API Keys">
       {newKey !== null && (
-        <div role="status" className="mb-3.5 flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
+        <div role="status" className="mb-3.5 flex flex-wrap items-center justify-between gap-4 border-b border-line pb-3.5">
           <div className="min-w-0">
             <div className="text-[13px] font-semibold">Copy this key now. It is shown once.</div>
             <div className="mt-1 select-all break-all font-mono text-xs text-ink">{newKey}</div>
           </div>
           <div className="flex gap-2">
-            <CopyButton text={newKey} />
-            <Button type="button" onClick={() => setNewKey(null)}>Done</Button>
+            <CopyButton text={newKey} className="text-ink" />
+            <Button type="button" variant="ghost" onClick={() => setNewKey(null)}>Done</Button>
           </div>
         </div>
       )}
@@ -146,79 +144,53 @@ export default function Keys() {
         />
       </form>
 
-      {keys.length === 0 ? (
-        <Card className="mt-3.5 px-[18px] py-5 text-center text-ink-ter">No keys yet.</Card>
-      ) : (
-      <Card className="mt-3.5 overflow-x-auto px-[18px] pb-2.5 pt-1.5">
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Name</TableHead>
-              <TableHead>Prefix</TableHead>
-              <TableHead>Models</TableHead>
-              <TableHead>Created</TableHead>
-              <TableHead>Last used</TableHead>
-              <TableHead>State</TableHead>
-              <TableHead aria-label="Actions" />
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {keys.map((k) => (
-              <TableRow key={k.id} data-search-id={`key:${k.id}`} className={cn(k.revoked && "[&_td:not(:nth-last-child(-n+2))]:opacity-50")}>
-                <TableCell className="font-medium text-ink">{k.name}</TableCell>
-                <TableCell className="font-mono text-xs" title={k.id}>{k.prefix}</TableCell>
-                <TableCell>
-                  {editing === k.id ? (
-                    <TagInput
-                      values={editModels}
-                      onChange={setEditModels}
-                      listId="gw-model-list"
-                      suggestions={modelIds}
-                      placeholder="Allowed models"
-                      autoFocus
-                    />
-                  ) : k.models && k.models.length ? (
-                    k.models.map((m) => (
-                      <span key={m} className="mb-0.5 mr-1 mt-0.5 inline-block break-all rounded-md bg-ink/[0.04] px-[7px] py-0.5 font-mono text-[11px] text-ink-48">
-                        {m}
-                      </span>
-                    ))
-                  ) : (
-                    <span className="text-ink-48">all models</span>
-                  )}
-                </TableCell>
-                <TableCell>{fmtDate(k.created_at)}</TableCell>
-                <TableCell>
-                  {k.last_used_at ? fmtDate(k.last_used_at) : <span className="text-ink-48">never</span>}
-                </TableCell>
-                <TableCell>
-                  {k.revoked ? <Badge variant="err">revoked</Badge> : <Badge variant="ok">active</Badge>}
-                </TableCell>
-                <TableCell className="whitespace-nowrap text-right">
-                  {editing === k.id ? (
-                    <>
-                      <Button size="sm" onClick={() => saveModels(k.id)}>Save</Button>{" "}
-                      <Button size="sm" onClick={() => setEditing(null)}>Cancel</Button>
-                    </>
-                  ) : k.revoked ? (
-                    <span className="text-ink-ter">-</span>
-                  ) : (
-                    <>
-                      <Button size="sm" onClick={() => { setEditing(k.id); setEditModels(k.models || []); }}>
-                        Edit
-                      </Button>{" "}
-                      <Button size="sm" variant="danger" onClick={() => revoke(k)}>
-                        Revoke
-                      </Button>
-                    </>
-                  )}
-                </TableCell>
-              </TableRow>
-            ))}
-          </TableBody>
-        </Table>
-      </Card>
-      )}
+      <div className="mt-4 divide-y divide-hairline border-t border-line">
+        {keys.length === 0 && <div className="py-5 text-[13px] text-ink-48">No keys yet.</div>}
+        {keys.map((k) => (
+          <div key={k.id} data-search-id={`key:${k.id}`} className={cn("py-2.5", k.revoked && "opacity-60")}>
+            <div className="flex min-h-9 items-center gap-3">
+              <div className="min-w-0 flex-1">
+                <span className="text-[14px] font-medium tracking-[-0.011em]">{k.name}</span>
+                <span className="ml-2 font-mono text-xs text-ink-48" title={k.id}>{k.prefix}</span>
+              </div>
+              <span className="flex-none text-xs text-ink-48 max-sm:hidden">
+                {k.revoked ? "revoked" : k.last_used_at ? `used ${fmtDate(k.last_used_at)}` : "never used"}
+              </span>
+              {k.revoked ? (
+                <span className="size-8 flex-none" />
+              ) : (
+                <RowMenu
+                  label={`Actions for ${k.name}`}
+                  items={[
+                    { label: "Edit models", onSelect: () => { setEditing(k.id); setEditModels(k.models || []); } },
+                    { label: "Revoke", onSelect: () => revoke(k) },
+                  ]}
+                />
+              )}
+            </div>
+            {editing === k.id ? (
+              <div className="mt-1.5 flex flex-col items-start gap-2">
+                <TagInput
+                  values={editModels}
+                  onChange={setEditModels}
+                  listId="gw-model-list"
+                  suggestions={modelIds}
+                  placeholder="Allowed models (empty = all)"
+                  autoFocus
+                />
+                <div className="flex gap-2">
+                  <Button size="sm" variant="primary" onClick={() => saveModels(k.id)}>Save</Button>
+                  <Button size="sm" variant="ghost" onClick={() => setEditing(null)}>Cancel</Button>
+                </div>
+              </div>
+            ) : (
+              <div className="text-xs text-ink-48">
+                {k.models && k.models.length ? k.models.join(", ") : "all models"} · created {fmtDate(k.created_at)}
+              </div>
+            )}
+          </div>
+        ))}
+      </div>
       <Msg>{error && <span className="text-err">{error}</span>}</Msg>
     </section>
   );

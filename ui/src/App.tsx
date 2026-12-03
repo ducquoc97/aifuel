@@ -33,12 +33,12 @@ export default function App() {
         <Route path="/usage" element={<Navigate to="/accounts" replace />} />
         <Route path="/accounts" element={<Accounts />} />
         <Route path="/keys" element={<Keys />} />
-        <Route path="/credentials" element={<Navigate to="/keys?tab=provider" replace />} />
+        <Route path="/credentials" element={<Navigate to="/gateway/providers?status=all" replace />} />
         <Route path="/gateway" element={<Connect />} />
         <Route path="/gateway/connect" element={<Connect />} />
         <Route path="/gateway/providers" element={<Providers />} />
         <Route path="/gateway/routes" element={<RoutesPage />} />
-        <Route path="/gateway/keys" element={<Navigate to="/keys?tab=gateway" replace />} />
+        <Route path="/gateway/keys" element={<Navigate to="/keys" replace />} />
         <Route path="/gateway/logs" element={<Logs />} />
         <Route path="*" element={<Navigate to="/accounts" replace />} />
       </Route>

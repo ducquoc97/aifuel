@@ -49,8 +49,8 @@ export const NAV: NavItem[] = [
     title: "Connect", desc: "Client setup and endpoints",
     help: "Requests run as read-only Agent Runs against your local integrations. Serves chat/completions, completions, embeddings, responses, decisions, audio and models." },
   { to: "/gateway/providers", nav: "providers", label: "Providers", icon: Network, group: "gateway",
-    title: "Providers", desc: "Integrations the gateway can use",
-    help: "A green dot means a credential or sign-in exists locally. It does not prove a live request works." },
+    title: "Providers", desc: "Integrations, credentials and models",
+    help: "A green dot means a credential or sign-in exists locally. It does not prove a live request works. Keys are saved locally and never displayed." },
   { to: "/gateway/routes", nav: "routes", label: "Routes", icon: RouteIcon, group: "gateway",
     title: "Routes", desc: "Aliases and failover chains",
     help: "Stored in gateway.json and applied to new requests immediately. Dynamic: ordered failover chain. Alias: one name rewritten to one selector. If both exist for a name, the alias wins." },
@@ -59,9 +59,9 @@ export const NAV: NavItem[] = [
   { to: "/accounts", nav: "accounts", label: "Accounts", icon: Users, group: "top",
     title: "Accounts", desc: "Logins and quota per provider",
     help: "Switching rewrites the default login. Claude Code picks it up on its next request; Codex and Copilot need a restart (codex resume --last, copilot --continue). To run another account side by side: aifuel account run ID -- claude. Refresh re-reads one account's quota and never spends any." },
-  { to: "/keys", nav: "keys", label: "Keys", icon: KeyRound, group: "manage",
-    title: "Keys", desc: "Provider credentials and gateway keys",
-    help: "Provider credentials: keys and sessions aifuel uses upstream, saved locally and never displayed. Gateway keys: what clients send as Authorization: Bearer aifuel-gw-... An empty model allowlist permits every model." },
+  { to: "/keys", nav: "keys", label: "Gateway keys", icon: KeyRound, group: "manage",
+    title: "Gateway keys", desc: "Keys clients use to call the gateway",
+    help: "What clients send as Authorization: Bearer aifuel-gw-... An empty model allowlist permits every model." },
 ];
 
 const GROUPS: { key: NavItem["group"]; label?: string }[] = [

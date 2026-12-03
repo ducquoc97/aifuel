@@ -1,62 +1,46 @@
-import { Monogram } from "@/components/Monogram";
-import { useCallback, useEffect, useMemo, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useState, type FormEvent } from "react";
 import { toast } from "sonner";
-import { ChevronDown, Plus, X } from "lucide-react";
+import { ChevronDown, Plus } from "lucide-react";
 import { apiGet, apiPut } from "@/lib/api";
 import { useModels } from "@/lib/models";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Monogram } from "@/components/Monogram";
+import { RowMenu } from "@/components/RowMenu";
 import { SelectorPicker, assembleSelector, type PickerValue } from "@/components/SelectorPicker";
 import RouteBoard, { type RouteTable } from "./RouteBoard";
 import { Msg, usePageHeader } from "./shared";
 import { cn } from "@/lib/utils";
 
 // Routes: aliases + combos from gateway.json. "Dynamic" lists failover
-// combos, "Aliases" lists rewrites; expanding a row reveals that
-// route's graph board. Every edit commits through the whole-table PUT.
+// combos, "Aliases" lists rewrites. Every edit commits through the
+// whole-table PUT and offers Undo, which PUTs the previous table back.
 
 type Tab = "combos" | "aliases";
+type Full = RouteTable & Record<string, unknown>;
 
 const EMPTY_PICKER: PickerValue = { agent: "", model: "", effort: "", raw: false, rawText: "" };
-
-interface StepRow {
-  id: number;
-  ghost: boolean;
-  value: PickerValue;
-}
-
-// Monotonic row ids - stable across the promote/update race where one
-// interaction fires two state writes.
-let rowId = 1;
-const nextRowId = () => rowId++;
 
 export default function Routes() {
   const [table, setTable] = useState<RouteTable>({ aliases: {}, combos: {} });
   const [tab, setTab] = useState<Tab>("combos");
-  const [expanded, setExpanded] = useState<{ kind: "combo" | "alias"; name: string } | null>(null);
+  const [expanded, setExpanded] = useState<string | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createName, setCreateName] = useState("");
-  const [aliasPicker, setAliasPicker] = useState<PickerValue>(EMPTY_PICKER);
-  const [stepRows, setStepRows] = useState<StepRow[]>([]);
+  const [picker, setPicker] = useState<PickerValue>(EMPTY_PICKER);
+  const [createSteps, setCreateSteps] = useState<string[]>([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   const { refresh: refreshModels } = useModels();
+  const combo = tab === "combos";
 
   const load = useCallback(async () => {
     try {
-      const data = await apiGet<{ aliases?: Record<string, string>; combos?: Record<string, string[]> }>(
-        "/api/gateway/routes",
-      );
+      const data = await apiGet<Partial<RouteTable>>("/api/gateway/routes");
       const t = { aliases: data.aliases || {}, combos: data.combos || {} };
       setTable(t);
-      setExpanded((cur) => {
-        if (!cur) return cur;
-        const exists =
-          cur.kind === "combo" ? cur.name in t.combos : cur.name in t.aliases;
-        return exists ? cur : null;
-      });
+      setExpanded((cur) => (cur && (cur in t.combos || cur in t.aliases) ? cur : null));
       setError("");
     } catch (e) {
       setTable({ aliases: {}, combos: {} });
@@ -73,105 +57,81 @@ export default function Routes() {
     refreshModels();
   }, [load, refreshModels]);
 
-  // The API replaces the whole table, so every mutation is: fetch the
-  // current table, apply the change client-side, PUT the merged object.
-  // Unknown top-level keys (`models`, ...) pass through untouched.
-  const mutate = useCallback(async (fn: (t: RouteTable) => void) => {
-    const data = await apiGet<RouteTable & Record<string, unknown>>(
-      "/api/gateway/routes",
-    );
-    const t = { ...data, aliases: data.aliases || {}, combos: data.combos || {} };
-    fn(t);
-    await apiPut("/api/gateway/routes", t);
-  }, []);
-
-  const spec = useMemo(
-    () =>
-      tab === "combos"
-        ? {
-            kind: "combo" as const,
-            addLabel: "Add combo",
-            namePh: "Name, e.g. heavy",
-            hint: "Tried top to bottom.",
-          }
-        : {
-            kind: "alias" as const,
-            addLabel: "Add alias",
-            namePh: "Name, e.g. cheap",
-            hint: "Pick the target selector.",
+  // The API replaces the whole table: fetch it, apply the change, PUT the
+  // merged object (unknown top-level keys such as `models` pass through).
+  // The pre-change table is kept so the toast can restore it.
+  const commit = useCallback(
+    async (fn: (t: RouteTable) => void, message: string) => {
+      try {
+        const before = await apiGet<Full>("/api/gateway/routes");
+        const t: Full = JSON.parse(JSON.stringify({ ...before, aliases: before.aliases || {}, combos: before.combos || {} }));
+        fn(t);
+        await apiPut("/api/gateway/routes", t);
+        toast.success(message, {
+          action: {
+            label: "Undo",
+            onClick: async () => {
+              try {
+                await apiPut("/api/gateway/routes", before);
+                toast.success("Undone.");
+              } catch (e) {
+                toast.error(`Undo failed: ${(e as Error).message}`);
+              }
+              load();
+            },
           },
-    [tab],
+        });
+      } catch (e) {
+        toast.error(`Save failed: ${(e as Error).message}`);
+      }
+      await load();
+    },
+    [load],
   );
 
   const openCreate = (show: boolean) => {
     setCreateOpen(show);
     setExpanded(null);
-    if (show) {
-      setCreateName("");
-      setAliasPicker(EMPTY_PICKER);
-      setStepRows([{ id: nextRowId(), ghost: true, value: EMPTY_PICKER }]);
-    }
+    setCreateName("");
+    setPicker(EMPTY_PICKER);
+    setCreateSteps([]);
+    setError("");
   };
 
   const switchTab = (t: Tab) => {
     setTab(t);
     setExpanded(null);
-    setCreateOpen(false);
+    openCreate(false);
   };
 
-  // A ghost row invites the next step; touching any field promotes it
-  // and spawns a fresh ghost.
-  const promoteRow = (id: number) => {
-    setStepRows((rows) => {
-      const next = rows.map((r) => (r.id === id ? { ...r, ghost: false } : r));
-      if (!next.some((r) => r.ghost))
-        next.push({ id: nextRowId(), ghost: true, value: EMPTY_PICKER });
-      return next;
-    });
-  };
-
-  const setRowValue = (id: number, v: PickerValue) => {
-    setStepRows((rows) => rows.map((r) => (r.id === id ? { ...r, value: v } : r)));
-  };
-
-  const removeRow = (id: number) => {
-    setStepRows((rows) => rows.filter((r) => r.id !== id));
+  const addCreateStep = () => {
+    const s = assembleSelector(picker);
+    if (!s) return;
+    setCreateSteps((cur) => [...cur, s]);
+    setPicker(EMPTY_PICKER);
   };
 
   const create = async (e: FormEvent) => {
     e.preventDefault();
     const name = createName.trim();
-    const combo = tab === "combos";
-    const selectors = combo
-      ? stepRows.filter((r) => !r.ghost).map((r) => assembleSelector(r.value)).filter(Boolean)
-      : [assembleSelector(aliasPicker)].filter(Boolean);
+    const pending = assembleSelector(picker);
+    const selectors = combo ? [...createSteps, ...(pending ? [pending] : [])] : pending ? [pending] : [];
     if (!name || !selectors.length) {
-      setError(
-        combo
-          ? "Add a name and at least one step."
-          : "Add a name and a target.",
-      );
+      setError(combo ? "Add a name and at least one step." : "Add a name and a target.");
       return;
     }
     setBusy(true);
-    try {
-      await mutate((t) => {
-        if (combo) t.combos[name] = selectors;
-        else t.aliases[name] = selectors[0];
-      });
-      toast.success(`Added ${name}.`);
-      setCreateOpen(false);
-      setExpanded({ kind: combo ? "combo" : "alias", name });
-      load();
-    } catch (e2) {
-      setError((e2 as Error).message);
-    } finally {
-      setBusy(false);
-    }
+    await commit((t) => {
+      if (combo) t.combos[name] = selectors;
+      else t.aliases[name] = selectors[0];
+    }, `Added ${name}.`);
+    setBusy(false);
+    openCreate(false);
+    setExpanded(name);
   };
 
-  const names = Object.keys(tab === "combos" ? table.combos : table.aliases);
-  const realSteps = stepRows.filter((r) => !r.ghost);
+  const names = Object.keys(combo ? table.combos : table.aliases);
+  const label = combo ? "combo" : "alias";
 
   return (
     <section aria-label="Routes">
@@ -185,137 +145,117 @@ export default function Routes() {
               aria-selected={tab === t}
               onClick={() => switchTab(t)}
               className={cn(
-                "rounded-full px-3.5 py-1 text-[12.5px] font-medium tracking-[-0.004em] transition-colors",
-                tab === t
-                  ? "bg-canvas font-semibold text-ink shadow-[var(--shadow-hover)]"
-                  : "text-ink-48",
+                "min-h-8 rounded-full px-3.5 text-[12.5px] font-medium tracking-[-0.004em] transition-colors",
+                tab === t ? "bg-canvas font-semibold text-ink shadow-[var(--shadow-hover)]" : "text-ink-48",
               )}
             >
               {t === "combos" ? `Dynamic · ${Object.keys(table.combos).length}` : `Aliases · ${Object.keys(table.aliases).length}`}
             </button>
           ))}
         </div>
-        <Button onClick={() => openCreate(!createOpen)}>
+        <Button variant={createOpen ? "ghost" : "default"} onClick={() => openCreate(!createOpen)}>
           <Plus className="size-3.5" />
-          {spec.addLabel}
+          {combo ? "Add combo" : "Add alias"}
         </Button>
       </div>
+      <p className="mt-2.5 text-xs text-ink-48">
+        {combo
+          ? "Requests for a combo's name try its steps top to bottom until one answers."
+          : "Requests for an alias's name are sent to its target instead."}
+      </p>
+
       {createOpen && (
-        <form className="mt-3.5 flex flex-col items-stretch gap-2" onSubmit={create}>
+        <form className="mt-3 flex flex-col items-start gap-3 border-b border-line pb-4" onSubmit={create}>
+          <Input
+            name="name"
+            maxLength={80}
+            required
+            autoFocus
+            placeholder={combo ? "Name, e.g. heavy" : "Name, e.g. cheap"}
+            aria-label="Route name"
+            className="w-[240px] max-w-full"
+            value={createName}
+            onChange={(e) => setCreateName(e.target.value)}
+          />
+          {combo && createSteps.length > 0 && (
+            <ol className="w-full divide-y divide-hairline">
+              {createSteps.map((s, i) => (
+                <li key={`${i}-${s}`} className="flex min-h-9 items-center gap-2.5 text-[12.5px]">
+                  <span className="w-4 text-xs tabular-nums text-ink-48">{i + 1}</span>
+                  <span className="font-mono">{s}</span>
+                  <Button type="button" variant="ghost" size="sm" className="ml-auto" onClick={() => setCreateSteps((c) => c.filter((_, j) => j !== i))}>
+                    Remove
+                  </Button>
+                </li>
+              ))}
+            </ol>
+          )}
           <div className="flex flex-wrap items-center gap-2">
-            <Input
-              name="name"
-              maxLength={80}
-              required
-              autoFocus
-              placeholder={spec.namePh}
-              aria-label="Route name"
-              className="w-[220px]"
-              value={createName}
-              onChange={(e) => setCreateName(e.target.value)}
-            />
-            {spec.kind === "alias" && (
-              <SelectorPicker value={aliasPicker} onChange={setAliasPicker} />
+            <SelectorPicker value={picker} onChange={setPicker} rawPlaceholder="selector" />
+            {combo && (
+              <Button type="button" onClick={addCreateStep} disabled={!assembleSelector(picker)}>
+                <Plus /> Add step
+              </Button>
             )}
-            <Button type="submit" variant="primary" disabled={busy}>
-              {spec.addLabel}
-            </Button>
-            <Button type="button" onClick={() => openCreate(false)}>
+          </div>
+          <div className="flex gap-2 self-end">
+            <Button type="button" variant="ghost" onClick={() => openCreate(false)}>
               Cancel
             </Button>
+            <Button type="submit" variant="primary" disabled={busy}>
+              Create
+            </Button>
           </div>
-          {spec.kind === "combo" && (
-            <div className="mt-2 flex flex-col gap-2">
-              {stepRows.map((row) => (
-                <div key={row.id} className="flex items-center gap-2">
-                  {row.ghost ? (
-                    <span className="w-[38px] flex-none font-mono text-[11px] text-accent">+ step</span>
-                  ) : (
-                    <span className="inline-flex size-[18px] flex-none items-center justify-center rounded-full bg-ink/[0.04] text-[9px] font-semibold text-ink-48">
-                      {realSteps.indexOf(row) + 1}
-                    </span>
-                  )}
-                  <div className={cn("min-w-0 flex-1", row.ghost && "opacity-50 focus-within:opacity-100 hover:opacity-100")}>
-                    <SelectorPicker
-                      value={row.value}
-                      onChange={(v) => setRowValue(row.id, v)}
-                      onInteract={() => promoteRow(row.id)}
-                    />
-                  </div>
-                  {!row.ghost && (
-                    <button
-                      type="button"
-                      aria-label="Remove step"
-                      className="inline-flex size-5 items-center justify-center rounded-[5px] text-ink-ter hover:bg-err-tint hover:text-err"
-                      onClick={() => removeRow(row.id)}
-                    >
-                      <X className="size-3" />
-                    </button>
-                  )}
-                </div>
-              ))}
-            </div>
-          )}
-          <p className="mx-0.5 mt-1 text-xs text-ink-48">{spec.hint}</p>
         </form>
       )}
 
-      <div className="mt-3.5 rounded-[11px] border-[0.5px] border-line bg-canvas px-3.5 shadow-[var(--shadow-card)]">
+      <div className="mt-2 divide-y divide-hairline">
         {names.length === 0 ? (
-          <div className="flex flex-wrap items-center justify-center gap-3 px-3 py-6 text-[12.5px] text-ink-ter">
-            {tab === "combos"
-              ? "No dynamic routes yet."
-              : "No aliases yet."}
-            <Button type="button" onClick={() => openCreate(true)}>
-              <Plus className="size-3.5" />
-              {spec.addLabel}
-            </Button>
-          </div>
+          <div className="py-5 text-[13px] text-ink-48">{combo ? "No dynamic routes yet." : "No aliases yet."}</div>
         ) : (
           names.map((name) => {
-            const combo = tab === "combos";
             const shadowed = combo && Object.prototype.hasOwnProperty.call(table.aliases, name);
-            const preview = combo ? table.combos[name].join(" → ") : `→ ${table.aliases[name]}`;
-            const isOpen = expanded?.name === name && expanded.kind === (combo ? "combo" : "alias");
+            const steps = combo ? table.combos[name] : [table.aliases[name]];
+            const isOpen = expanded === name;
             return (
-              <div key={name} data-search-id={`route:${combo ? "combo" : "alias"}:${name}`} className="border-b-[0.5px] border-hairline last:border-b-0">
-                <button
-                  type="button"
-                  role="listitem"
-                  aria-expanded={isOpen}
-                  title="Show route graph"
-                  className="group flex w-full items-center gap-2.5 bg-transparent px-1 py-[11px] text-left"
-                  onClick={() =>
-                    setExpanded(isOpen ? null : { kind: combo ? "combo" : "alias", name })
-                  }
-                >
-                  <span className="font-mono text-[12.5px] font-semibold text-ink group-hover:text-accent">
-                    {name}
-                  </span>
-                                    {shadowed && (
-                    <Badge variant="warn" title="An alias of the same name wins at resolve time">
-                      shadowed
-                    </Badge>
-                  )}
-                  <Monogram name={combo ? table.combos[name][0] : table.aliases[name]} size="inline" />
-                  <span className="min-w-0 flex-1 truncate whitespace-nowrap font-mono text-[11px] text-ink-48">
-                    {preview}
-                  </span>
-                  <ChevronDown
-                    className={cn("size-4 text-ink-ter transition-transform", isOpen && "rotate-180")}
+              <div key={name} data-search-id={`route:${label}:${name}`}>
+                <div className="flex min-h-11 items-center gap-1">
+                  <button
+                    type="button"
+                    aria-expanded={isOpen}
+                    className="flex min-h-11 min-w-0 flex-1 items-center gap-2.5 text-left"
+                    onClick={() => setExpanded(isOpen ? null : name)}
+                  >
+                    <ChevronDown className={cn("size-4 flex-none text-ink-ter transition-transform", !isOpen && "-rotate-90")} />
+                    <span className="font-mono text-[13px] font-semibold text-ink">{name}</span>
+                    {shadowed && (
+                      <span className="text-xs text-ink-48" title="An alias of the same name wins at resolve time">
+                        shadowed
+                      </span>
+                    )}
+                    <Monogram name={steps[0]} size="inline" />
+                    <span className="min-w-0 truncate font-mono text-xs text-ink-48">
+                      {combo ? `${steps.length} ${steps.length === 1 ? "step" : "steps"} · ${steps[0]}` : `→ ${steps[0]}`}
+                    </span>
+                  </button>
+                  <RowMenu
+                    label={`Actions for ${name}`}
+                    items={[
+                      {
+                        label: isOpen ? "Collapse" : combo ? "Show steps" : "Show target",
+                        onSelect: () => setExpanded(isOpen ? null : name),
+                      },
+                      {
+                        label: `Delete ${label}`,
+                        onSelect: () =>
+                          commit((t) => {
+                            delete t[combo ? "combos" : "aliases"][name];
+                          }, `Deleted ${label} ${name}.`),
+                      },
+                    ]}
                   />
-                </button>
-                {isOpen && (
-                  <div className="pb-3.5">
-                    <RouteBoard
-                      kind={combo ? "combo" : "alias"}
-                      name={name}
-                      table={table}
-                      mutate={mutate}
-                      reload={load}
-                    />
-                  </div>
-                )}
+                </div>
+                {isOpen && <RouteBoard kind={label} name={name} table={table} commit={commit} />}
               </div>
             );
           })
