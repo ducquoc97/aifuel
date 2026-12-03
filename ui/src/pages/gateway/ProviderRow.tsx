@@ -21,10 +21,10 @@ export interface ProviderEntry {
 
 const SIGN_IN: Record<string, string> = { claude: "claude", codex: "codex login" };
 
-// Dot semantics: green = credential or sign-in found locally (configured, not
-// proven working); gray = absent; amber = could not be checked.
+// Dot semantics: solid = credential or sign-in found locally (configured, not
+// proven working); faint = absent; amber = could not be checked.
 const DOT: Record<string, [string, string]> = {
-  ready: ["var(--ok)", "Ready: credential or sign-in found"],
+  ready: ["var(--ink)", "Ready: credential or sign-in found"],
   off: ["var(--ink-ter)", "Not set up"],
   unknown: ["var(--warn)", "Unknown: could not check"],
 };
@@ -93,7 +93,7 @@ export function ProviderRow({
         <Monogram name={p.provider} />
         <div className="min-w-0 flex-1 truncate">
           <span className="text-[14px] font-medium tracking-[-0.011em]">{p.name}</span>
-          <span className="ml-2 font-mono text-xs text-ink-48 max-sm:hidden">{p.id}</span>
+          {p.name !== p.id && <span className="ml-2 font-mono text-xs text-ink-48 max-sm:hidden">{p.id}</span>}
         </div>
         <span className="flex-none text-right max-sm:ml-1 sm:w-20 text-xs tabular-nums text-ink-48" title="Models this integration exposes to routes">
           {p.models} {p.models === 1 ? "model" : "models"}

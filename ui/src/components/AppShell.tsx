@@ -50,7 +50,7 @@ export const NAV: NavItem[] = [
     help: "Requests run as read-only Agent Runs against your local integrations. Serves chat/completions, completions, embeddings, responses, decisions, audio and models." },
   { to: "/gateway/providers", nav: "providers", label: "Providers", icon: Network, group: "gateway",
     title: "Providers", desc: "Integrations, credentials and models",
-    help: "A green dot means a credential or sign-in exists locally. It does not prove a live request works. Keys are saved locally and never displayed." },
+    help: "A solid dot means a credential or sign-in exists locally. It does not prove a live request works. Keys are saved locally and never displayed." },
   { to: "/gateway/routes", nav: "routes", label: "Routes", icon: RouteIcon, group: "gateway",
     title: "Routes", desc: "Aliases and failover chains",
     help: "Stored in gateway.json and applied to new requests immediately. Dynamic: ordered failover chain. Alias: one name rewritten to one selector. If both exist for a name, the alias wins." },

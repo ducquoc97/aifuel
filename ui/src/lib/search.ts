@@ -1,6 +1,6 @@
 import { apiGet } from "./api";
 import { refreshModels } from "./models";
-import type { AccountView } from "./accounts";
+import { PROVIDER_TITLE, type AccountView } from "./accounts";
 
 // Client-side index for the header search. Everything comes from
 // endpoints the pages already call; it is fetched when the search opens
@@ -45,7 +45,7 @@ export function loadSearchItems(): Promise<SearchItem[]> {
       const out: SearchItem[] = [];
       if (acc.status === "fulfilled")
         for (const a of acc.value.accounts ?? [])
-          out.push({ id: `acc:${a.provider}:${a.id}`, kind: "Accounts", icon: a.provider, label: a.label, hint: a.provider === "claude" ? "Claude Code" : "Codex CLI", to: "/accounts", target: `account:${a.provider}:${a.id}` });
+          out.push({ id: `acc:${a.provider}:${a.id}`, kind: "Accounts", icon: a.provider, label: a.label, hint: PROVIDER_TITLE[a.provider], to: "/accounts", target: `account:${a.provider}:${a.id}` });
       if (prov.status === "fulfilled")
         for (const p of prov.value.providers ?? [])
           out.push({ id: `prov:${p.integration}`, kind: "Providers", icon: p.integration, label: p.integration, hint: p.kind, to: "/gateway/providers", target: `provider:${p.integration}` });
@@ -62,7 +62,7 @@ export function loadSearchItems(): Promise<SearchItem[]> {
         for (const c of auth.value.integrations ?? [])
           out.push({ id: `cred:${c.id}`, kind: "Credentials", icon: c.id, label: c.name, hint: c.id, to: "/gateway/providers?status=all", target: `credential:${c.id}` });
       if (models.status === "fulfilled")
-        for (const m of models.value)
+        for (const m of models.value.filter((m) => m.id.includes("/")))
           out.push({ id: `model:${m.id}`, kind: "Models", icon: m.id, label: m.id, to: "/gateway/routes" });
       cache = out;
       loadedAt = Date.now();
