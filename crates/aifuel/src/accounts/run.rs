@@ -10,7 +10,7 @@
 //! default login's, so they stay visible whichever account runs them.
 
 use super::cli::{next_value, runtime};
-use super::fsutil::create_private_dir;
+use super::fsutil::{create_private_dir, is_running, process_tree};
 use super::ops::link_shared;
 use super::quota::{candidates, collect_usage, collect_views, monitoring, pick_best, tightest};
 use super::spec::{Provider, Spec};
@@ -18,7 +18,7 @@ use super::store::{Account, Store};
 use aifuel_providers::ProviderMonitoring;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::time::{Duration, SystemTime};
+use std::time::Duration;
 use tokio::process::{Child, Command};
 use tokio::signal::unix::{SignalKind, signal};
 
@@ -27,6 +27,7 @@ const EXHAUSTED_REMAINING: f64 = 0.5;
 /// Give up relaunching after this many consecutive quota exhaustions.
 const MAX_RELAUNCHES: u32 = 5;
 const TERMINATE_GRACE: Duration = Duration::from_secs(5);
+const SESSION_PROBE: Duration = Duration::from_secs(2);
 
 pub(super) struct Request {
     id: Option<String>,
@@ -252,8 +253,13 @@ impl<'a> Session<'a> {
 
     pub(super) async fn supervise(&mut self, command: &[String]) -> Result<u8, String> {
         let mut args = command[1..].to_vec();
+        let options = self
+            .spec
+            .value_options
+            .map(|value_options| leading_options(&args, value_options))
+            .unwrap_or_default();
+        let mut conversation = None;
         for _ in 0..=MAX_RELAUNCHES {
-            let started = SystemTime::now();
             let mut child = Command::new(&command[0])
                 .args(&args)
                 .env(self.spec.env_var, &self.dir)
@@ -262,7 +268,7 @@ impl<'a> Session<'a> {
                 .stderr(Stdio::inherit())
                 .spawn()
                 .map_err(|error| format!("could not start {}: {error}", command[0]))?;
-            let outcome = self.watch(&mut child).await?;
+            let outcome = self.watch(&mut child, &mut conversation).await?;
             self.sync_back()?;
             let code = match outcome {
                 Watch::Exited(0) => return Ok(0),
@@ -287,8 +293,8 @@ impl<'a> Session<'a> {
                 );
                 return Ok(code);
             }
-            let session = (self.spec.find_session)(&self.dir, started);
-            args = (self.spec.resume_args)(session.as_deref());
+            args = options.clone();
+            args.extend((self.spec.resume_args)(conversation.as_deref()));
             eprintln!("aifuel: continuing on {}", self.current.label);
         }
         Err(format!("gave up after {MAX_RELAUNCHES} relaunches"))
@@ -296,11 +302,19 @@ impl<'a> Session<'a> {
 
     /// Wait for the child while polling the account's quota once per
     /// interval. Claude is switched in place; Codex is stopped when exhausted.
-    async fn watch(&mut self, child: &mut Child) -> Result<Watch, String> {
+    /// Meanwhile note which conversation the child is writing, so a relaunch
+    /// resumes this session and not another one sharing the store.
+    async fn watch(
+        &mut self,
+        child: &mut Child,
+        conversation: &mut Option<String>,
+    ) -> Result<Watch, String> {
         let mut ticks =
             tokio::time::interval_at(tokio::time::Instant::now() + self.interval, self.interval);
+        let mut probes = tokio::time::interval(SESSION_PROBE);
         let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
         let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
+        let mut hangup = signal(SignalKind::hangup()).map_err(|error| error.to_string())?;
         let mut cooldown = 0_u32;
         loop {
             tokio::select! {
@@ -310,9 +324,19 @@ impl<'a> Session<'a> {
                 }
                 // The terminal already delivered Ctrl-C to the child.
                 _ = interrupt.recv() => {}
+                _ = probes.tick() => {
+                    if let Some(id) = child.id().and_then(self.spec.open_session) {
+                        *conversation = Some(id);
+                    }
+                }
                 _ = terminate.recv() => {
                     stop(child).await;
                     return Ok(Watch::Exited(143));
+                }
+                // A closed terminal; stop so `finish` removes the scratch login.
+                _ = hangup.recv() => {
+                    stop(child).await;
+                    return Ok(Watch::Exited(129));
                 }
                 _ = ticks.tick() => {
                     self.sync_back()?;
@@ -341,18 +365,56 @@ impl<'a> Session<'a> {
     }
 }
 
-/// SIGTERM first so the harness can restore the terminal, then SIGKILL.
-async fn stop(child: &mut Child) {
-    if let Some(pid) = child.id() {
-        let _ = Command::new("kill")
-            .args(["-TERM", &pid.to_string()])
-            .status()
-            .await;
+/// SIGTERM the whole process tree first so the harness can restore the
+/// terminal, then SIGKILL what is left. A launcher script's child must not
+/// outlive it: it would keep the conversation locked against the relaunch.
+pub(super) async fn stop(child: &mut Child) {
+    let tree = child.id().map(process_tree).unwrap_or_default();
+    kill(&tree, "-TERM").await;
+    let deadline = tokio::time::Instant::now() + TERMINATE_GRACE;
+    loop {
+        let _ = child.try_wait();
+        let left: Vec<u32> = tree
+            .iter()
+            .copied()
+            .filter(|pid| is_running(*pid))
+            .collect();
+        if left.is_empty() {
+            break;
+        }
+        if tokio::time::Instant::now() >= deadline {
+            kill(&left, "-KILL").await;
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
     }
-    if tokio::time::timeout(TERMINATE_GRACE, child.wait())
-        .await
-        .is_err()
-    {
-        let _ = child.kill().await;
+    let _ = child.wait().await;
+}
+
+async fn kill(pids: &[u32], signal: &str) {
+    if pids.is_empty() {
+        return;
     }
+    let _ = Command::new("kill")
+        .arg(signal)
+        .args(pids.iter().map(u32::to_string))
+        .status()
+        .await;
+}
+
+/// The original command's leading options, so a relaunch keeps the user's
+/// model, sandbox and config overrides; its prompt or subcommand is dropped.
+pub(super) fn leading_options(args: &[String], value_options: &[&str]) -> Vec<String> {
+    let mut kept = Vec::new();
+    let mut tokens = args.iter();
+    while let Some(token) = tokens.next() {
+        if !token.starts_with('-') {
+            break;
+        }
+        kept.push(token.clone());
+        if value_options.contains(&token.as_str()) {
+            kept.extend(tokens.next().cloned());
+        }
+    }
+    kept
 }

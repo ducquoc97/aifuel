@@ -58,3 +58,43 @@ pub(super) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         format!("could not write {}: {error}", path.display())
     })
 }
+
+/// `pid` followed by all its live descendants, read from /proc.
+pub(super) fn process_tree(pid: u32) -> Vec<u32> {
+    let mut parents = Vec::new();
+    for entry in fs::read_dir("/proc").into_iter().flatten().flatten() {
+        let Ok(child) = entry.file_name().to_string_lossy().parse::<u32>() else {
+            continue;
+        };
+        if let Some((parent, state)) = parent_and_state(child)
+            && state != 'Z'
+        {
+            parents.push((parent, child));
+        }
+    }
+    let mut tree = vec![pid];
+    let mut index = 0;
+    while let Some(&current) = tree.get(index) {
+        tree.extend(
+            parents
+                .iter()
+                .filter(|(p, _)| *p == current)
+                .map(|(_, c)| *c),
+        );
+        index += 1;
+    }
+    tree
+}
+
+/// Whether `pid` still runs (a zombie has already exited).
+pub(super) fn is_running(pid: u32) -> bool {
+    parent_and_state(pid).is_some_and(|(_, state)| state != 'Z')
+}
+
+fn parent_and_state(pid: u32) -> Option<(u32, char)> {
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // `pid (comm) state ppid ...`; comm may contain spaces.
+    let mut fields = stat.rsplit_once(')')?.1.split_whitespace();
+    let state = fields.next()?.chars().next()?;
+    Some((fields.next()?.parse().ok()?, state))
+}
