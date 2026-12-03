@@ -62,17 +62,23 @@ function RowShell({
   searchId,
   identity,
   actions,
+  active,
   children,
 }: {
   searchId: string;
   identity: ReactNode;
   actions?: ReactNode;
+  active?: boolean;
   children?: ReactNode;
 }) {
   return (
     <div
       data-search-id={searchId}
-      className="group grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-3 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_7rem]"
+      className={cn(
+        "group grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-3 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_7rem]",
+        // The tint bleeds past the row so its text stays aligned with the others.
+        active && "relative isolate before:absolute before:inset-y-0 before:-inset-x-3 before:-z-10 before:rounded-xl before:bg-ok/[0.07]",
+      )}
     >
       <div className="min-w-0">{identity}</div>
       <div className="flex items-center justify-end gap-1 md:col-start-3 md:row-start-1">{actions}</div>
@@ -97,8 +103,8 @@ const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 // The one solid mark on a row: the login in use.
 function ActiveMark({ suffix }: { suffix?: string }) {
   return (
-    <span className="inline-flex items-center gap-1.5 text-xs text-ink-48">
-      <span aria-hidden className="size-1.5 rounded-full bg-ink" />
+    <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-ok">
+      <span aria-hidden className="size-1.5 rounded-full bg-ok" />
       Active{suffix}
     </span>
   );
@@ -161,6 +167,7 @@ export function AccountRow({
   return (
     <RowShell
       searchId={`account:${a.provider}:${a.id}`}
+      active={a.active}
       identity={
         <>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
@@ -187,6 +194,7 @@ export function UnsavedRow({ p, busy, onAdd }: { p: UsageProvider; busy: boolean
   return (
     <RowShell
       searchId={`account:${p.key}:unsaved`}
+      active
       identity={
         <>
           <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
