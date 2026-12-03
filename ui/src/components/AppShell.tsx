@@ -24,6 +24,7 @@ import {
 } from "lucide-react";
 import { GlobalSearch } from "@/components/GlobalSearch";
 import { InfoTip } from "@/components/InfoTip";
+import { PrivacyProvider } from "@/lib/privacy";
 import { useSession } from "@/lib/session";
 import { cn } from "@/lib/utils";
 
@@ -130,6 +131,7 @@ export function AppShell() {
   };
 
   return (
+    <PrivacyProvider>
     <div className="flex min-h-screen">
       {/* Scrim for the mobile drawer */}
       {drawer && (
@@ -199,8 +201,8 @@ export function AppShell() {
                       cn(
                         "my-0.5 flex items-center gap-2.5 rounded-lg px-2.5 py-[7px] text-[13px] font-medium tracking-[-0.008em] text-ink-80 whitespace-nowrap transition-colors",
                         isActive
-                          ? "bg-accent-tint text-accent font-semibold"
-                          : "hover:bg-ink/[0.06] hover:text-ink",
+                          ? "text-ink font-semibold"
+                          : "text-ink-48 hover:bg-ink/[0.06] hover:text-ink",
                         collapsed && "justify-center px-2",
                       )
                     }
@@ -243,9 +245,7 @@ export function AppShell() {
             <Menu className="size-[18px]" />
           </button>
           <div className="flex min-w-0 items-center gap-3">
-            <span className="flex size-[30px] flex-none items-center justify-center rounded-lg bg-accent-tint max-sm:hidden">
-              <pageMeta.icon className="size-[17px] text-accent" />
-            </span>
+            <pageMeta.icon className="size-[17px] flex-none text-ink-48 max-sm:hidden" />
             <h1 className="m-0 truncate text-[14.5px] font-bold leading-[1.3] tracking-[-0.01em]">
               {pageMeta.title}
             </h1>
@@ -266,5 +266,6 @@ export function AppShell() {
         </main>
       </div>
     </div>
+    </PrivacyProvider>
   );
 }

@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
-import { Plus, RefreshCw } from "lucide-react";
+import { Eye, EyeOff, Plus, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { useHeaderActions } from "@/components/AppShell";
 import { Monogram } from "@/components/Monogram";
+import { usePrivacy } from "@/lib/privacy";
 import { apiGet, apiPost } from "@/lib/api";
 import { PROVIDER_TITLE, type AccountView, type AccountsResponse } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
@@ -63,15 +64,33 @@ function RefreshAll({ state, now, onClick }: { state: RefreshState; now: number;
   return (
     <span title={why}>
       <Button
-        className="min-w-[88px] tabular-nums"
+        className="min-w-[88px] max-sm:min-w-[60px] border-[0.5px] border-line bg-transparent tabular-nums text-ink hover:bg-ink/[0.06]"
         disabled={state.loading || cooling}
         onClick={onClick}
         aria-label={cooling ? `Refresh all accounts available in ${left} seconds` : "Refresh all accounts"}
       >
         <RefreshCw className={cn(state.loading && "animate-spin")} />
-        {cooling ? `${left}s` : "Refresh"}
+        {cooling ? `${left}s` : <span className="max-sm:sr-only">Refresh</span>}
       </Button>
     </span>
+  );
+}
+
+function PrivacyToggle() {
+  const { hidden, toggle } = usePrivacy();
+  const Icon = hidden ? EyeOff : Eye;
+  return (
+    <Button
+      variant="ghost"
+      size="icon"
+      className="size-9 border-[0.5px] border-line text-ink"
+      onClick={toggle}
+      aria-pressed={hidden}
+      aria-label={hidden ? "Show emails and account ids" : "Hide emails and account ids"}
+      title={hidden ? "Show emails and account ids" : "Hide emails and account ids"}
+    >
+      <Icon className="size-4" />
+    </Button>
   );
 }
 
@@ -89,6 +108,7 @@ export default function Accounts() {
   const [refreshing, setRefreshing] = useState<RefreshState>({ loading: false, until: 0 });
   const [now, setNow] = useState(() => Date.now());
   const { setActions } = useHeaderActions();
+  const { mask } = usePrivacy();
 
   const cooling = refreshing.until > now;
   useEffect(() => {
@@ -130,20 +150,21 @@ export default function Accounts() {
   const switchTo = (a: AccountView) =>
     run("/api/accounts/switch", { provider: a.provider, id: a.id }, (r: SwitchResult) => {
       setAccounts((prev) => (prev ?? []).map((x) => (x.provider === a.provider ? { ...x, active: x.id === a.id } : x)));
-      toast.success(r.live_reload ? `Switched to ${r.label}.` : `Switched to ${r.label}. Restart, then run: ${r.resume}`);
+      const who = mask(r.label);
+      toast.success(r.live_reload ? `Switched to ${who}.` : `Switched to ${who}. Restart, then run: ${r.resume}`);
     });
 
   const remove = (a: AccountView) => {
-    if (!window.confirm(`Remove ${a.label}? Its CLI login stays.`)) return;
+    if (!window.confirm(`Remove ${mask(a.label)}? Its CLI login stays.`)) return;
     run("/api/accounts/remove", { provider: a.provider, id: a.id }, () => {
       setAccounts((prev) => (prev ?? []).filter((x) => !(x.provider === a.provider && x.id === a.id)));
-      toast.success(`Removed ${a.label}.`);
+      toast.success(`Removed ${mask(a.label)}.`);
     });
   };
 
   const snapshot = (provider: Multi) =>
     run("/api/accounts/add", { provider }, (r: { label: string }) => {
-      toast.success(`Saved ${r.label}.`);
+      toast.success(`Saved ${mask(r.label)}.`);
       load();
     });
 
@@ -168,7 +189,12 @@ export default function Accounts() {
   }, []);
 
   useEffect(() => {
-    setActions(<RefreshAll state={refreshing} now={now} onClick={refreshAll} />);
+    setActions(
+      <>
+        <PrivacyToggle />
+        <RefreshAll state={refreshing} now={now} onClick={refreshAll} />
+      </>,
+    );
     return () => setActions(null);
   }, [setActions, refreshing, now, refreshAll]);
 
@@ -185,7 +211,7 @@ export default function Accounts() {
       (r: ResetResult) => {
         setAccounts((prev) => (prev ?? []).map((x) => (x.provider === a.provider && x.id === a.id ? r.account : x)));
         const fn = r.outcome === "reset" ? toast.success : toast.error;
-        fn(r.outcome === "reset" ? `Reset used on ${a.label}.` : RESET_OUTCOME[r.outcome]);
+        fn(r.outcome === "reset" ? `Reset used on ${mask(a.label)}.` : RESET_OUTCOME[r.outcome]);
       },
     );
   };
@@ -193,36 +219,32 @@ export default function Accounts() {
   const others = usage.filter((p) => !(PROVIDERS as readonly string[]).includes(p.key));
 
   return (
-    <div className="flex flex-col gap-5 pb-10">
+    <div className="flex flex-col gap-10 pb-10">
       {accounts === null && <div className="skel h-[222px] rounded-[18px]" role="status" aria-label="Loading accounts" />}
       {accounts !== null &&
         PROVIDERS.map((provider) => {
           const own = activeFirst(accounts.filter((a) => a.provider === provider));
-          const active = own.find((a) => a.active);
-          const unsaved = active ? undefined : usage.find((p) => p.key === provider);
+          const unsaved = own.some((a) => a.active) ? undefined : usage.find((p) => p.key === provider);
           return (
             <Region
               key={provider}
               label={`${PROVIDER_TITLE[provider]} accounts`}
               icon={<Monogram name={provider} />}
               title={PROVIDER_TITLE[provider]}
-              meta={
-                (active || unsaved) && (
-                  <span className="min-w-0 truncate text-xs font-normal text-ink-48" title={active ? active.label : "not saved"}>
-                    Active: <span className="font-semibold text-ink">{active ? active.label : "not saved"}</span>
-                  </span>
-                )
-              }
               action={
-                <Button
-                  disabled={busy}
-                  onClick={() => snapshot(provider)}
-                  aria-label={`Add current ${PROVIDER_TITLE[provider]} login`}
-                  title="Save the current CLI login as an account"
-                >
-                  <Plus />
-                  Add
-                </Button>
+                !unsaved && (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy}
+                    onClick={() => snapshot(provider)}
+                    aria-label={`Add current ${PROVIDER_TITLE[provider]} login`}
+                    title="Save the current CLI login as an account"
+                  >
+                    <Plus />
+                    Add
+                  </Button>
+                )
               }
             >
               {unsaved && <UnsavedRow p={unsaved} busy={busy} onAdd={() => snapshot(provider)} />}
@@ -242,7 +264,7 @@ export default function Accounts() {
         })}
       {pendingReset && (
         <ConfirmDialog
-          title={`Use 1 reset on ${pendingReset.label}?`}
+          title={`Use 1 reset on ${mask(pendingReset.label)}?`}
           confirmLabel="Use reset"
           busy={busy}
           onConfirm={confirmReset}
@@ -253,7 +275,7 @@ export default function Accounts() {
         </ConfirmDialog>
       )}
       {accounts !== null && others.length > 0 && (
-        <Region label="Other providers" title="Other providers">
+        <Region quiet label="Other providers" title="Other providers">
           {others.map((p) => (
             <ProviderRow key={p.key} p={p} />
           ))}

@@ -1,9 +1,9 @@
 import { useState, type ReactNode } from "react";
-import { Plus } from "lucide-react";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Monogram } from "@/components/Monogram";
-import { WindowRow, anchorPeriod } from "@/components/WindowRow";
+import { RowMenu, type RowMenuItem } from "@/components/RowMenu";
+import { WindowRow } from "@/components/WindowRow";
+import { usePrivacy } from "@/lib/privacy";
 import { fmtDate } from "@/lib/format";
 import { needsReset, remaining, type AccountView, type AccountWindow } from "@/lib/accounts";
 import { cn } from "@/lib/utils";
@@ -20,113 +20,107 @@ export interface UsageProvider {
 
 const OTHER_PREVIEW = 3;
 
-// One panel per provider: header on top, account cards nested below.
+// One flat section per provider: a heading, then rows separated by hairlines.
 export function Region({
   label,
   icon,
   title,
-  meta,
   action,
+  quiet,
   children,
 }: {
   label: string;
   icon?: ReactNode;
   title: string;
-  meta?: ReactNode;
   action?: ReactNode;
+  quiet?: boolean;
   children: ReactNode;
 }) {
   return (
-    <section
-      aria-label={label}
-      className="rounded-[18px] border-[0.5px] border-line bg-parchment p-5 max-sm:p-3"
-    >
-      <div className="mb-4 flex min-h-8 items-center gap-2.5 text-[15px] font-semibold tracking-[-0.011em]">
+    <section aria-label={label}>
+      <div
+        className={cn(
+          "flex min-h-8 items-center gap-2.5 border-b border-line pb-2",
+          quiet ? "text-[13px] font-medium text-ink-48" : "text-[15px] font-semibold tracking-[-0.011em]",
+        )}
+      >
         {icon}
         <span className="whitespace-nowrap">{title}</span>
-        {meta}
         {action && <span className="ml-auto shrink-0">{action}</span>}
       </div>
-      <div className="flex flex-col gap-3">{children}</div>
+      <div className="divide-y divide-hairline">{children}</div>
     </section>
   );
 }
 
 export function EmptyCard({ children }: { children: ReactNode }) {
-  return (
-    <div className="rounded-[14px] border-[0.5px] border-line bg-canvas px-4 py-5 text-[13px] text-ink-48">
-      {children}
-    </div>
-  );
+  return <div className="py-5 text-[13px] text-ink-48">{children}</div>;
 }
 
-function RowShell({ searchId, active, children }: { searchId: string; active?: boolean; children: ReactNode }) {
+// Identity left, quota middle, actions right; stacks under 768px.
+function RowShell({
+  searchId,
+  identity,
+  actions,
+  children,
+}: {
+  searchId: string;
+  identity: ReactNode;
+  actions?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
     <div
       data-search-id={searchId}
-      data-active={active ? "true" : undefined}
-      className={cn(
-        "rounded-[14px] border-[0.5px] bg-canvas px-4 py-3.5 max-sm:px-3",
-        active ? "border-ink ring-1 ring-ink" : "border-line",
-      )}
+      className="group grid grid-cols-[minmax(0,1fr)_auto] gap-x-6 gap-y-3 py-4 md:grid-cols-[minmax(0,2fr)_minmax(0,3fr)_7rem]"
     >
-      {children}
+      <div className="min-w-0">{identity}</div>
+      <div className="flex items-center justify-end gap-1 md:col-start-3 md:row-start-1">{actions}</div>
+      <div className="col-span-2 min-w-0 md:col-span-1 md:col-start-2 md:row-start-1">{children}</div>
     </div>
   );
 }
 
-function Plan({ plan }: { plan?: string | null }) {
-  return plan ? <Badge>{plan.charAt(0).toUpperCase() + plan.slice(1)}</Badge> : null;
-}
-
-function Windows({ windows, detail }: { windows: AccountWindow[]; detail?: string | null }) {
-  const anchor = anchorPeriod(windows);
+function Windows({ windows, detail, urgent }: { windows: AccountWindow[]; detail?: string | null; urgent?: boolean }) {
   return (
     <>
-      {detail && <div className="mt-2 text-[13px] text-ink-48">{detail}</div>}
-      {windows.length > 0 && <hr className="my-3 h-px border-none bg-hairline" />}
+      {detail && <div className="mb-2 text-[12.5px] text-ink-48">{detail}</div>}
       {windows.map((w, i) => (
-        <WindowRow key={i} w={w} isAnchor={w.period === anchor} />
+        <WindowRow key={i} w={w} urgent={urgent} />
       ))}
     </>
   );
 }
 
-// Banked Codex usage-limit resets. A reset restores every covered allowance
-// below 100% and is consumed, so the button stays off until one is below 80%.
-function ResetNote({
-  a,
-  busy,
-  onUse,
-}: {
-  a: AccountView;
-  busy: boolean;
-  onUse: () => void;
-}) {
+const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+// The one solid mark on a row: the login in use.
+function ActiveMark({ suffix }: { suffix?: string }) {
+  return (
+    <span className="inline-flex items-center gap-1.5 text-xs text-ink-48">
+      <span aria-hidden className="size-1.5 rounded-full bg-ink" />
+      Active{suffix}
+    </span>
+  );
+}
+
+// Banked Codex usage-limit resets, as one muted line. A reset restores every
+// covered allowance below 100% and is consumed, so "Use reset" (in the menu)
+// stays off until one is below 80%.
+function ResetNote({ a }: { a: AccountView }) {
   const rc = a.reset_credits;
   if (a.provider !== "codex" || !rc || rc.available_count < 1) return null;
   const expires = rc.credits.map((c) => c.expires_at).filter((t): t is number => !!t);
   const soonest = expires.length ? Math.min(...expires) : null;
-  const eligible = needsReset(a.windows);
   const covers = coveredLimits(a);
-  const why = eligible ? "Restore limits below 100% back to 100%" : "Usage does not need a reset right now";
   return (
     <div
       data-testid="reset-note"
-      className="mt-2.5 flex flex-wrap items-center gap-x-3 gap-y-1.5 rounded-lg bg-accent-tint px-3 py-2"
+      className="mt-1 text-xs text-ink-48"
+      title={covers.length ? `Covers ${covers.join(", ")}` : undefined}
     >
-      <span className="min-w-0 text-[12.5px] text-ink-48">
-        <b className="font-semibold text-ink">
-          {rc.available_count} reset{rc.available_count === 1 ? "" : "s"} available
-        </b>
-        {soonest && <> · expires {fmtDate(soonest)}</>}
-        {covers.length > 0 && <> · covers {covers.join(", ")}</>}
-      </span>
-      <span className="ml-auto" title={why}>
-        <Button disabled={busy || !eligible} onClick={onUse} aria-label={`Use reset on ${a.label}`}>
-          Use reset
-        </Button>
-      </span>
+      {rc.available_count} reset{rc.available_count === 1 ? "" : "s"} available
+      {soonest && <> · expires {fmtDate(soonest)}</>}
     </div>
   );
 }
@@ -134,6 +128,10 @@ function ResetNote({
 // Names what the confirm dialog tells the user a reset will touch.
 export const coveredLimits = (a: AccountView) =>
   a.windows.filter((w) => (remaining(w) ?? 100) < 100).map((w) => w.label);
+
+// Quiet by default: Switch appears on hover or focus (always on touch), the rest lives in the menu.
+const REVEAL =
+  "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100";
 
 export function AccountRow({
   a,
@@ -148,32 +146,50 @@ export function AccountRow({
   onRemove: () => void;
   onUseReset: () => void;
 }) {
+  const { mask } = usePrivacy();
+  const name = mask(a.label);
+  const items: RowMenuItem[] = [];
+  if (!a.active) items.push({ label: "Switch to this account", onSelect: onSwitch, disabled: busy });
+  const rc = a.reset_credits;
+  if (a.provider === "codex" && rc && rc.available_count > 0) {
+    const eligible = needsReset(a.windows);
+    items.push({
+      label: "Use reset…",
+      onSelect: onUseReset,
+      disabled: busy || !eligible,
+      reason: eligible ? undefined : "Usage does not need a reset right now",
+    });
+  }
+  items.push({ label: "Remove", onSelect: onRemove, disabled: busy });
   return (
-    <RowShell searchId={`account:${a.provider}:${a.id}`} active={a.active}>
-      <div className="flex flex-wrap items-center gap-x-2 gap-y-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <span className={cn("text-[14px] tracking-[-0.011em]", a.active ? "font-bold" : "font-semibold")}>{a.label}</span>
-          {a.active && <Badge className="bg-ink text-canvas">Active</Badge>}
-          <Plan plan={a.plan} />
-          {!a.ok && <Badge variant="err">Error</Badge>}
-          <span className="text-xs text-ink-48">{a.id}</span>
-        </div>
-        <span className="ml-auto flex gap-2">
-          <Button
-            disabled={busy || a.active}
-            onClick={onSwitch}
-            aria-label={a.active ? `${a.label} is active` : `Switch to ${a.label}`}
-            title={a.active ? "Already the default login" : undefined}
-          >
-            Switch
-          </Button>
-          <Button variant="danger" disabled={busy} onClick={onRemove} aria-label={`Remove ${a.label}`}>
-            Remove
-          </Button>
-        </span>
-      </div>
-      <ResetNote a={a} busy={busy} onUse={onUseReset} />
-      <Windows windows={a.windows} detail={a.detail} />
+    <RowShell
+      searchId={`account:${a.provider}:${a.id}`}
+      identity={
+        <>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <span className={cn("text-[14px] tracking-[-0.011em]", a.active ? "font-semibold" : "font-medium")}>{name}</span>
+            {a.active && <ActiveMark />}
+          </div>
+          <div className="mt-0.5 text-xs text-ink-48">
+            {a.id !== a.label && <>{mask(a.id)}</>}
+            {a.plan && <>{a.id !== a.label && " · "}{cap(a.plan)}</>}
+            {!a.ok && <> · Error</>}
+          </div>
+          <ResetNote a={a} />
+        </>
+      }
+      actions={
+        <>
+          {!a.active && (
+            <Button variant="ghost" size="sm" className={REVEAL} disabled={busy} onClick={onSwitch} aria-label={`Switch to ${name}`}>
+              Switch
+            </Button>
+          )}
+          <RowMenu label={`Actions for ${name}`} items={items} />
+        </>
+      }
+    >
+      <Windows windows={a.windows} detail={a.detail} urgent={a.active} />
     </RowShell>
   );
 }
@@ -181,20 +197,23 @@ export function AccountRow({
 // The CLI's current login when no saved account matches it.
 export function UnsavedRow({ p, busy, onAdd }: { p: UsageProvider; busy: boolean; onAdd: () => void }) {
   return (
-    <RowShell searchId={`account:${p.key}:unsaved`} active>
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-[14px] font-bold tracking-[-0.011em]">Current login</span>
-        <Badge className="bg-ink text-canvas">Active (not saved)</Badge>
-        <Plan plan={p.plan} />
-        {p.source !== "live" && <Badge variant="err">Error</Badge>}
-        <span className="ml-auto flex gap-2">
-          <Button disabled={busy} onClick={onAdd} aria-label={`Add current ${p.name} login`}>
-            <Plus />
-            Add
-          </Button>
-        </span>
-      </div>
-      <Windows windows={p.windows ?? []} detail={p.detail} />
+    <RowShell
+      searchId={`account:${p.key}:unsaved`}
+      identity={
+        <>
+          <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5">
+            <span className="text-[14px] font-semibold tracking-[-0.011em]">Current login</span>
+            <ActiveMark suffix=" · not saved" />
+          </div>
+          <div className="mt-0.5 text-xs text-ink-48">
+            {p.plan && cap(p.plan)}
+            {p.source !== "live" && <>{p.plan && " · "}Error</>}
+          </div>
+        </>
+      }
+      actions={<RowMenu label={`Actions for current ${p.name} login`} items={[{ label: "Add", onSelect: onAdd, disabled: busy }]} />}
+    >
+      <Windows windows={p.windows ?? []} detail={p.detail} urgent />
     </RowShell>
   );
 }
@@ -205,17 +224,25 @@ export function ProviderRow({ p }: { p: UsageProvider }) {
   const windows = p.windows ?? [];
   const shown = all ? windows : windows.slice(0, OTHER_PREVIEW);
   return (
-    <RowShell searchId={`account:${p.key}`}>
-      <div className="flex flex-wrap items-center gap-2">
-        <Monogram name={p.key} size="inline" />
-        <span className="text-[14px] font-semibold tracking-[-0.011em]">{p.name}</span>
-        <Plan plan={p.plan} />
-        <Badge variant={p.source === "live" ? "ok" : "err"}>{p.source === "live" ? "Live" : "Error"}</Badge>
-      </div>
+    <RowShell
+      searchId={`account:${p.key}`}
+      identity={
+        <>
+          <div className="flex items-center gap-2">
+            <Monogram name={p.key} size="inline" />
+            <span className="text-[14px] font-medium tracking-[-0.011em]">{p.name}</span>
+          </div>
+          <div className="mt-0.5 text-xs text-ink-48">
+            {p.plan && cap(p.plan)}
+            {p.source !== "live" && <>{p.plan && " · "}Unavailable</>}
+          </div>
+        </>
+      }
+    >
       <Windows windows={shown} detail={p.detail} />
       {windows.length > OTHER_PREVIEW && (
         <button
-          className="mt-3.5 flex w-full items-center justify-center gap-1.5 rounded-lg bg-ink/[0.04] py-2 text-[12.5px] font-medium text-accent transition-colors hover:bg-ink/[0.06]"
+          className="mt-3 text-xs text-ink-48 underline-offset-2 hover:text-ink hover:underline"
           onClick={() => setAll((v) => !v)}
           aria-expanded={all}
         >
@@ -259,7 +286,7 @@ export function ConfirmDialog({
           <Button onClick={onCancel} autoFocus>
             Cancel
           </Button>
-          <Button variant="danger" disabled={busy} onClick={onConfirm}>
+          <Button variant="primary" disabled={busy} onClick={onConfirm}>
             {confirmLabel}
           </Button>
         </div>

@@ -3,6 +3,7 @@ import { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useNavigate } from "react-router-dom";
 import { Search, X } from "lucide-react";
 import { loadSearchItems, reveal, searchItems, type SearchItem } from "@/lib/search";
+import { usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 
 const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform);
@@ -11,6 +12,7 @@ const isMac = typeof navigator !== "undefined" && /mac/i.test(navigator.platform
 // "/" or Ctrl/Cmd+K focuses it, arrows move, Enter opens, Esc closes.
 export function GlobalSearch({ pages }: { pages: SearchItem[] }) {
   const navigate = useNavigate();
+  const { mask } = usePrivacy();
   const inputRef = useRef<HTMLInputElement>(null);
   const rootRef = useRef<HTMLDivElement>(null);
   const listId = useId();
@@ -177,7 +179,7 @@ export function GlobalSearch({ pages }: { pages: SearchItem[] }) {
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       {r.icon && <Monogram name={r.icon} size="inline" />}
-                      <span className="min-w-0 truncate font-medium">{r.label}</span>
+                      <span className="min-w-0 truncate font-medium">{r.kind === "Accounts" ? mask(r.label) : r.label}</span>
                     </span>
                     {r.hint && <span className="min-w-0 flex-none max-w-[45%] truncate text-xs text-ink-48">{r.hint}</span>}
                   </div>
