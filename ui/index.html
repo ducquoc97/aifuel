@@ -3,9 +3,17 @@
 <head>
 <meta charset="utf-8"/>
 <meta name="viewport" content="width=device-width, initial-scale=1"/>
-<meta name="color-scheme" content="light"/>
+<meta name="color-scheme" content="light dark"/>
+<script>
+(function(){var m=matchMedia("(prefers-color-scheme: dark)");function a(){document.documentElement.classList.toggle("dark",m.matches)}a();m.addEventListener("change",a)})();
+</script>
+<style>html{background:#fff}html.dark{background:#1f1f1f}</style>
 <meta name="aifuel-version" content="{{VERSION}}"/>
 <title>aifuel</title>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/ui/fonts/bevietnampro-400-latin.woff2"/>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/ui/fonts/bevietnampro-500-latin.woff2"/>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/ui/fonts/bevietnampro-600-latin.woff2"/>
+<link rel="preload" as="font" type="font/woff2" crossorigin href="/ui/fonts/bevietnampro-700-latin.woff2"/>
 <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230066CC'/%3E%3Ctext x='16' y='23' font-size='18' text-anchor='middle' font-family='system-ui'%3E⛽%3C/text%3E%3C/svg%3E"/>
 </head>
 <body>

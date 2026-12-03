@@ -48,10 +48,10 @@ export default function Login() {
 
   return (
     <main className="login-grid grid min-h-screen place-items-center">
-      <div className="w-[min(360px,calc(100vw-32px))] rounded-[18px] border border-line bg-canvas px-7 py-8 shadow-[0_1px_2px_rgba(29,29,31,0.05)]">
+      <div className="w-[min(360px,calc(100vw-32px))] rounded-[18px] border border-line bg-canvas px-7 py-8 shadow-[var(--shadow-card)]">
         <div className="mb-1.5 flex items-center gap-2.5 text-[15px] font-semibold">
           <span className="flex size-[30px] items-center justify-center rounded-lg bg-accent">
-            <Fuel className="size-4 text-white" />
+            <Fuel className="size-4 text-on-accent" />
           </span>
           aifuel
         </div>
@@ -74,7 +74,7 @@ export default function Login() {
           <button
             type="submit"
             disabled={busy}
-            className="mt-4 w-full rounded-lg bg-accent px-3 py-2.5 font-medium text-white hover:bg-accent-hover disabled:opacity-55"
+            className="mt-4 w-full rounded-lg bg-accent px-3 py-2.5 font-medium text-on-accent hover:bg-accent-hover disabled:opacity-55"
           >
             Sign in
           </button>

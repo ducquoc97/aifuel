@@ -115,7 +115,7 @@ export default function Keys() {
       </p>
 
       {newKey !== null && (
-        <div role="status" className="mt-3.5 flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[0_1px_2px_rgba(29,29,31,0.05)]">
+        <div role="status" className="mt-3.5 flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
           <div className="min-w-0">
             <div className="text-[13px] font-semibold">Copy this key now - it will not be shown again.</div>
             <div className="mt-1 select-all break-all font-mono text-xs text-ink">{newKey}</div>

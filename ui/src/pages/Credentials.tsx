@@ -79,7 +79,7 @@ function CredentialRow({ entry, onChanged }: { entry: AuthEntry; onChanged: () =
   };
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[0_1px_2px_rgba(29,29,31,0.05)]">
+    <div className="flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
       <div className="min-w-[240px] flex-1">
         <div className="text-sm font-semibold tracking-[-0.008em]">
           {entry.name} <span className="text-xs font-normal text-ink-ter">{entry.id}</span>

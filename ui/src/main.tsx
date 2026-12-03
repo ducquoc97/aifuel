@@ -15,8 +15,13 @@ createRoot(document.getElementById("root")!).render(
           position="bottom-right"
           toastOptions={{
             style: {
+              background: "var(--canvas)",
+              color: "var(--ink)",
+              border: "0.5px solid var(--line)",
               borderLeft: "3px solid var(--ok)",
-              borderRadius: "8px",
+              borderRadius: "var(--r-surface)",
+              boxShadow: "var(--shadow-card)",
+              fontFamily: "var(--font-sans)",
               fontSize: "12.5px",
             },
           }}

@@ -9,7 +9,7 @@ const buttonVariants = cva(
       variant: {
         // envi pill: accent text on a hairline fill.
         default: "text-accent bg-fill-4 hover:bg-ink/[0.06]",
-        primary: "text-white bg-accent hover:bg-accent-hover",
+        primary: "text-on-accent bg-accent hover:bg-accent-hover",
         ghost: "text-ink-48 bg-transparent hover:bg-ink/[0.06] hover:text-ink",
         danger: "text-err bg-err-tint hover:bg-err/15",
       },

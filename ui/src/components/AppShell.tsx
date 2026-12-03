@@ -131,7 +131,7 @@ export function AppShell() {
       /* the socket dies with the server - that is the point */
     }
     document.getElementById("root")!.innerHTML =
-      '<div style="max-width:1160px;margin:60px auto;padding:40px;text-align:center;color:#6b6b70;background:#fff;border:.5px solid #e0e0e0;border-radius:18px">aifuel has stopped. You can close this tab.</div>';
+      '<div style="max-width:1160px;margin:60px auto;padding:40px;text-align:center;color:var(--ink-48);background:var(--canvas);border:.5px solid var(--line);border-radius:18px">aifuel has stopped. You can close this tab.</div>';
   };
 
   return (
@@ -156,7 +156,7 @@ export function AppShell() {
         <div className={cn("flex items-center justify-between px-3.5 pt-3.5 pb-2.5", collapsed && "justify-center")}>
           <Link to="/" className="flex items-center gap-2.5 text-ink min-w-0" aria-label="aifuel usage dashboard">
             <span className="flex size-7 flex-none items-center justify-center rounded-lg bg-accent">
-              <Fuel className="size-4 text-white" />
+              <Fuel className="size-4 text-on-accent" />
             </span>
             {!collapsed && <span className="text-[15px] font-bold tracking-[-0.011em] whitespace-nowrap">aifuel</span>}
           </Link>
@@ -271,7 +271,7 @@ export function AppShell() {
           collapsed ? "lg:ml-16" : "lg:ml-[232px]",
         )}
       >
-        <header className="sticky top-0 z-30 flex min-h-[61px] items-center gap-3.5 border-b border-line bg-white/85 px-6 backdrop-blur-md backdrop-saturate-150 max-lg:px-4">
+        <header className="sticky top-0 z-30 flex min-h-[61px] items-center gap-3.5 border-b border-line bg-canvas/85 px-6 backdrop-blur-md backdrop-saturate-150 max-lg:px-4">
           <button
             className="hidden size-7 items-center justify-center rounded-lg text-ink-48 hover:bg-ink/[0.06] max-lg:inline-flex"
             aria-label="Open navigation"

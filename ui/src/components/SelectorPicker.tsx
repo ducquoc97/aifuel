@@ -153,7 +153,7 @@ function ModelCombobox({
         <div
           ref={listRef}
           role="listbox"
-          className="absolute z-30 mt-1 max-h-56 min-w-full w-max max-w-80 overflow-auto rounded-lg border-[0.5px] border-line bg-canvas py-1 shadow-[0_4px_16px_rgba(29,29,31,0.14)]"
+          className="absolute z-30 mt-1 max-h-56 min-w-full w-max max-w-80 overflow-auto rounded-lg border-[0.5px] border-line bg-canvas py-1 shadow-[var(--shadow-pop)]"
         >
           {filtered.map((s, i) => (
             <button

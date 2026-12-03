@@ -138,7 +138,7 @@ export default function Accounts() {
               </Button>
             </div>
             <div className="flex flex-col gap-3">
-              {accounts === null && <div className="text-[13px] text-ink-ter">Loading...</div>}
+              {accounts === null && <div className="skel h-[444px] max-sm:h-[502px] rounded-[14px]" role="status" aria-label="Loading accounts" />}
               {accounts !== null && own.length === 0 && (
                 <div className="rounded-[14px] border-[0.5px] border-line bg-canvas px-4 py-5 text-[13px] text-ink-48">
                   No accounts yet. Sign in with the CLI, then snapshot the current login.

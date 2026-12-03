@@ -192,7 +192,7 @@ export default function Routes() {
               className={cn(
                 "rounded-full px-3.5 py-1 text-[12.5px] font-medium tracking-[-0.004em] transition-colors",
                 tab === t
-                  ? "bg-canvas font-semibold text-ink shadow-[0_1px_3px_rgba(29,29,31,0.10),0_0_0_0.5px_rgba(29,29,31,0.04)]"
+                  ? "bg-canvas font-semibold text-ink shadow-[var(--shadow-hover)]"
                   : "text-ink-48",
               )}
             >
@@ -271,7 +271,7 @@ export default function Routes() {
         </form>
       )}
 
-      <div className="mt-3 rounded-[11px] border-[0.5px] border-line bg-canvas px-3.5 shadow-[0_1px_2px_rgba(29,29,31,0.05)]">
+      <div className="mt-3 rounded-[11px] border-[0.5px] border-line bg-canvas px-3.5 shadow-[var(--shadow-card)]">
         {names.length === 0 ? (
           <div className="flex flex-wrap items-center justify-center gap-3 px-3 py-6 text-[12.5px] text-ink-ter">
             {tab === "combos"

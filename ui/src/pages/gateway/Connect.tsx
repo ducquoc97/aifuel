@@ -114,7 +114,7 @@ export default function Connect() {
       </p>
 
       {hasKeys === false && (
-        <div role="status" className="mt-3.5 flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[0_1px_2px_rgba(29,29,31,0.05)]">
+        <div role="status" className="mt-3.5 flex flex-wrap items-center justify-between gap-4 rounded-[11px] border-[0.5px] border-line bg-canvas px-[18px] py-3.5 shadow-[var(--shadow-card)]">
           <div>
             <div className="text-[13px] font-semibold">Authentication is currently open</div>
             <div className="mt-1 max-w-[64ch] text-xs leading-[1.4] text-ink-48">
@@ -133,92 +133,95 @@ export default function Connect() {
         </div>
       )}
 
-      <Card className="mt-3.5 px-[18px] pb-3 pt-2.5">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-[240px] flex-1">
-            <div className="text-[13px] font-semibold tracking-[-0.006em]">OpenAI-compatible base URL</div>
-            <code className="mt-1.5 block select-all break-all rounded-lg border-[0.5px] border-line bg-pearl px-3 py-2 font-mono text-[12.5px] text-ink">
-              {ORIGIN}/v1
-            </code>
-            <div className="mt-1.5 max-w-[64ch] text-xs leading-[1.4] text-ink-48">
-              Use as the <code className="rounded bg-ink/[0.04] px-1">base_url</code> of any OpenAI SDK or
-              compatible app. Serves <code className="rounded bg-ink/[0.04] px-1">chat/completions</code>,{" "}
-              <code className="rounded bg-ink/[0.04] px-1">completions</code>,{" "}
-              <code className="rounded bg-ink/[0.04] px-1">embeddings</code>,{" "}
-              <code className="rounded bg-ink/[0.04] px-1">responses</code>,{" "}
-              <code className="rounded bg-ink/[0.04] px-1">decisions</code>,{" "}
-              <code className="rounded bg-ink/[0.04] px-1">audio</code>, and{" "}
-              <code className="rounded bg-ink/[0.04] px-1">models</code>.
+      {/* Hidden until the key check settles so the open-auth banner cannot push content down. */}
+      <div className={hasKeys === null && !error ? "invisible" : undefined}>
+        <Card className="mt-3.5 px-[18px] pb-3 pt-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-[240px] flex-1">
+              <div className="text-[13px] font-semibold tracking-[-0.006em]">OpenAI-compatible base URL</div>
+              <code className="mt-1.5 block select-all break-all rounded-lg border-[0.5px] border-line bg-pearl px-3 py-2 font-mono text-[12.5px] text-ink">
+                {ORIGIN}/v1
+              </code>
+              <div className="mt-1.5 max-w-[64ch] text-xs leading-[1.4] text-ink-48">
+                Use as the <code className="rounded bg-ink/[0.04] px-1">base_url</code> of any OpenAI SDK or
+                compatible app. Serves <code className="rounded bg-ink/[0.04] px-1">chat/completions</code>,{" "}
+                <code className="rounded bg-ink/[0.04] px-1">completions</code>,{" "}
+                <code className="rounded bg-ink/[0.04] px-1">embeddings</code>,{" "}
+                <code className="rounded bg-ink/[0.04] px-1">responses</code>,{" "}
+                <code className="rounded bg-ink/[0.04] px-1">decisions</code>,{" "}
+                <code className="rounded bg-ink/[0.04] px-1">audio</code>, and{" "}
+                <code className="rounded bg-ink/[0.04] px-1">models</code>.
+              </div>
             </div>
+            <CopyButton text={`${ORIGIN}/v1`} />
           </div>
-          <CopyButton text={`${ORIGIN}/v1`} />
-        </div>
-        <hr className="my-3 h-px border-none bg-hairline" />
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div className="min-w-[240px] flex-1">
-            <div className="text-[13px] font-semibold tracking-[-0.006em]">Anthropic Messages endpoint</div>
-            <code className="mt-1.5 block select-all break-all rounded-lg border-[0.5px] border-line bg-pearl px-3 py-2 font-mono text-[12.5px] text-ink">
-              {ORIGIN}/v1/messages
-            </code>
-            <div className="mt-1.5 max-w-[64ch] text-xs leading-[1.4] text-ink-48">
-              Anthropic SDK clients post here - point <code className="rounded bg-ink/[0.04] px-1">base_url</code>{" "}
-              (or <code className="rounded bg-ink/[0.04] px-1">ANTHROPIC_BASE_URL</code>) at the base URL above
-              and the SDK appends <code className="rounded bg-ink/[0.04] px-1">/v1/messages</code>.
+          <hr className="my-3 h-px border-none bg-hairline" />
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div className="min-w-[240px] flex-1">
+              <div className="text-[13px] font-semibold tracking-[-0.006em]">Anthropic Messages endpoint</div>
+              <code className="mt-1.5 block select-all break-all rounded-lg border-[0.5px] border-line bg-pearl px-3 py-2 font-mono text-[12.5px] text-ink">
+                {ORIGIN}/v1/messages
+              </code>
+              <div className="mt-1.5 max-w-[64ch] text-xs leading-[1.4] text-ink-48">
+                Anthropic SDK clients post here - point <code className="rounded bg-ink/[0.04] px-1">base_url</code>{" "}
+                (or <code className="rounded bg-ink/[0.04] px-1">ANTHROPIC_BASE_URL</code>) at the base URL above
+                and the SDK appends <code className="rounded bg-ink/[0.04] px-1">/v1/messages</code>.
+              </div>
             </div>
+            <CopyButton text={`${ORIGIN}/v1/messages`} />
           </div>
-          <CopyButton text={`${ORIGIN}/v1/messages`} />
-        </div>
-      </Card>
+        </Card>
 
-      <h3 className="mb-0 mt-5 text-sm font-semibold tracking-[-0.008em]">Client setup</h3>
-      <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(310px,1fr))] gap-3">
-        {CLIENT_CARDS.map((spec) => (
-          <Card key={spec.name} className="flex min-w-0 flex-col px-[18px] py-3.5">
-            <div className="flex items-center justify-between gap-2">
-              <span className="text-sm font-semibold tracking-[-0.008em]">{spec.name}</span>
-              <CopyButton text={spec.snippet(ORIGIN)} />
-            </div>
-            <div className="mt-1 text-xs leading-[1.4] text-ink-48">{spec.sub}</div>
-            <pre className="mt-2.5 flex-1 overflow-x-auto whitespace-pre rounded-lg border-[0.5px] border-line bg-pearl px-3 py-2.5 font-mono text-[11.5px] leading-[1.5] text-ink">
-              <code>{spec.snippet(ORIGIN)}</code>
-            </pre>
-          </Card>
-        ))}
+        <h3 className="mb-0 mt-5 text-sm font-semibold tracking-[-0.008em]">Client setup</h3>
+        <div className="mt-3 grid grid-cols-[repeat(auto-fill,minmax(310px,1fr))] gap-3">
+          {CLIENT_CARDS.map((spec) => (
+            <Card key={spec.name} className="flex min-w-0 flex-col px-[18px] py-3.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-sm font-semibold tracking-[-0.008em]">{spec.name}</span>
+                <CopyButton text={spec.snippet(ORIGIN)} />
+              </div>
+              <div className="mt-1 text-xs leading-[1.4] text-ink-48">{spec.sub}</div>
+              <pre className="mt-2.5 flex-1 overflow-x-auto whitespace-pre rounded-lg border-[0.5px] border-line bg-pearl px-3 py-2.5 font-mono text-[11.5px] leading-[1.5] text-ink">
+                <code>{spec.snippet(ORIGIN)}</code>
+              </pre>
+            </Card>
+          ))}
+        </div>
+
+        <h3 className="mb-0 mt-5 text-sm font-semibold tracking-[-0.008em]">How model addressing works</h3>
+        <Card className="mt-3 px-[18px] pb-3 pt-2.5">
+          <ul className="m-0 list-disc pl-[18px] text-[13px] leading-[1.5] tracking-[-0.006em] text-ink-48 [&>li+li]:mt-1.5">
+            <li>
+              A name from the <b className="text-ink">Routes</b> page resolves first: an <b className="text-ink">alias</b>{" "}
+              rewrites the model string to another selector; a <b className="text-ink">combo</b> expands to an
+              ordered failover list.
+            </li>
+            <li>
+              <code className="rounded bg-ink/[0.04] px-1 text-xs">auto</code> (or{" "}
+              <code className="rounded bg-ink/[0.04] px-1 text-xs">auto/&lt;model&gt;</code>) plans a route through the
+              shared route planner - quota-headroom providers first, then free-tier and paid API-key integrations,
+              then the unmeasured tail. <code className="rounded bg-ink/[0.04] px-1 text-xs">decide</code> ranks the
+              same way, then a decision model picks which candidate leads.
+            </li>
+            <li>
+              <code className="rounded bg-ink/[0.04] px-1 text-xs">&lt;integration&gt;/&lt;model&gt;</code> pins one
+              integration and passes the remainder as the provider-native model id - split on the first{" "}
+              <code className="rounded bg-ink/[0.04] px-1 text-xs">/</code>, so model ids containing slashes like{" "}
+              <code className="rounded bg-ink/[0.04] px-1 text-xs">openai/gpt-5</code> still work. A trailing{" "}
+              <code className="rounded bg-ink/[0.04] px-1 text-xs">@effort</code> pins a reasoning level.
+            </li>
+            <li>
+              A bare <code className="rounded bg-ink/[0.04] px-1 text-xs">&lt;integration&gt;</code> or unique{" "}
+              <code className="rounded bg-ink/[0.04] px-1 text-xs">&lt;provider&gt;</code> runs that target with the
+              provider's default model.
+            </li>
+            <li>
+              Any other bare string is treated as a catalog model id and routes to the ranked candidate whose
+              provider advertises it.
+            </li>
+          </ul>
+        </Card>
       </div>
-
-      <h3 className="mb-0 mt-5 text-sm font-semibold tracking-[-0.008em]">How model addressing works</h3>
-      <Card className="mt-3 px-[18px] pb-3 pt-2.5">
-        <ul className="m-0 list-disc pl-[18px] text-[13px] leading-[1.5] tracking-[-0.006em] text-ink-48 [&>li+li]:mt-1.5">
-          <li>
-            A name from the <b className="text-ink">Routes</b> page resolves first: an <b className="text-ink">alias</b>{" "}
-            rewrites the model string to another selector; a <b className="text-ink">combo</b> expands to an
-            ordered failover list.
-          </li>
-          <li>
-            <code className="rounded bg-ink/[0.04] px-1 text-xs">auto</code> (or{" "}
-            <code className="rounded bg-ink/[0.04] px-1 text-xs">auto/&lt;model&gt;</code>) plans a route through the
-            shared route planner - quota-headroom providers first, then free-tier and paid API-key integrations,
-            then the unmeasured tail. <code className="rounded bg-ink/[0.04] px-1 text-xs">decide</code> ranks the
-            same way, then a decision model picks which candidate leads.
-          </li>
-          <li>
-            <code className="rounded bg-ink/[0.04] px-1 text-xs">&lt;integration&gt;/&lt;model&gt;</code> pins one
-            integration and passes the remainder as the provider-native model id - split on the first{" "}
-            <code className="rounded bg-ink/[0.04] px-1 text-xs">/</code>, so model ids containing slashes like{" "}
-            <code className="rounded bg-ink/[0.04] px-1 text-xs">openai/gpt-5</code> still work. A trailing{" "}
-            <code className="rounded bg-ink/[0.04] px-1 text-xs">@effort</code> pins a reasoning level.
-          </li>
-          <li>
-            A bare <code className="rounded bg-ink/[0.04] px-1 text-xs">&lt;integration&gt;</code> or unique{" "}
-            <code className="rounded bg-ink/[0.04] px-1 text-xs">&lt;provider&gt;</code> runs that target with the
-            provider's default model.
-          </li>
-          <li>
-            Any other bare string is treated as a catalog model id and routes to the ranked candidate whose
-            provider advertises it.
-          </li>
-        </ul>
-      </Card>
       <Msg>{error && <span className="text-err">{error}</span>}</Msg>
     </section>
   );

@@ -74,6 +74,12 @@
   unicode-range: U+0102-0103, U+0110-0111, U+1EA0-1EF9;
 }
 
+/* Metric-matched fallback so text does not reflow when Be Vietnam Pro swaps in. */
+@font-face { font-family: "Be Vietnam Pro Fallback"; font-weight: 400; src: local("Arial"); size-adjust: 110%; }
+@font-face { font-family: "Be Vietnam Pro Fallback"; font-weight: 500; src: local("Arial"); size-adjust: 112%; }
+@font-face { font-family: "Be Vietnam Pro Fallback"; font-weight: 600; src: local("Arial Bold"), local("Arial"); size-adjust: 105%; }
+@font-face { font-family: "Be Vietnam Pro Fallback"; font-weight: 700; src: local("Arial Bold"), local("Arial"); size-adjust: 107%; }
+
 /* ---- envi/GlossVi light tokens ---- */
 :root {
   color-scheme: light;
@@ -107,8 +113,49 @@
   --r-surface: 11px;
   --r-card: 18px;
   --r-pill: 980px;
+  --on-accent: #ffffff;
   --shadow-card: 0 1px 2px rgba(29, 29, 31, 0.05);
+  --shadow-hover: 0 4px 14px rgba(29, 29, 31, 0.10), 0 0 0 0.5px rgba(29, 29, 31, 0.04);
+  --shadow-pop: 0 4px 16px rgba(29, 29, 31, 0.14);
+  --dot: rgba(29, 29, 31, 0.14);
   --grid-line: rgba(29, 29, 31, 0.035);
+}
+
+/* ---- dark tokens (mavos .dark palette: bg 20/25/31, accent 73 176 255) ---- */
+:root.dark {
+  color-scheme: dark;
+  --accent: #49b0ff;
+  --accent-hover: #7cc6ff;
+  --accent-tint: rgba(73, 176, 255, 0.14);
+  --focus: #49b0ff;
+  --on-accent: #06121c;
+  --ink: rgba(255, 255, 255, 0.9);
+  --ink-80: rgba(255, 255, 255, 0.78);
+  --ink-48: rgba(255, 255, 255, 0.58);
+  --ink-ter: rgba(255, 255, 255, 0.46);
+  --ink-qua: rgba(255, 255, 255, 0.28);
+  --canvas: #1f1f1f;
+  --parchment: #191919;
+  --pearl: #141414;
+  --wash: #191919;
+  --line: rgba(255, 255, 255, 0.10);
+  --hairline: rgba(255, 255, 255, 0.05);
+  --fill-2: rgba(255, 255, 255, 0.08);
+  --fill-3: rgba(255, 255, 255, 0.06);
+  --fill-4: rgba(255, 255, 255, 0.05);
+  --ok: #3ddc8c;
+  --warn: #e0a93a;
+  --err: #ff6b69;
+  --info: #b496f0;
+  --ok-tint: rgba(0, 236, 126, 0.12);
+  --warn-tint: rgba(210, 153, 34, 0.14);
+  --err-tint: rgba(245, 59, 58, 0.14);
+  --info-tint: rgba(149, 108, 222, 0.16);
+  --shadow-card: 0 1px 2px rgba(0, 0, 0, 0.25);
+  --shadow-hover: 0 4px 14px rgba(0, 0, 0, 0.4), 0 0 0 0.5px rgba(255, 255, 255, 0.06);
+  --shadow-pop: 0 4px 16px rgba(0, 0, 0, 0.5);
+  --dot: rgba(255, 255, 255, 0.12);
+  --grid-line: rgba(255, 255, 255, 0.03);
 }
 
 @theme inline {
@@ -133,7 +180,8 @@
   --color-warn-tint: var(--warn-tint);
   --color-err-tint: var(--err-tint);
   --color-info-tint: var(--info-tint);
-  --font-sans: "Be Vietnam Pro", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+  --color-on-accent: var(--on-accent);
+  --font-sans: "Be Vietnam Pro", "Be Vietnam Pro Fallback", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
   --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, monospace;
 }
 
@@ -201,7 +249,7 @@ button, input, select, textarea { font: inherit }
   column-gap: 110px;
   align-items: center;
   border-radius: inherit;
-  background-image: radial-gradient(circle, rgba(29, 29, 31, 0.14) 0.9px, transparent 1.1px);
+  background-image: radial-gradient(circle, var(--dot) 0.9px, transparent 1.1px);
   background-size: 15px 15px;
   background-attachment: local;
 }
@@ -223,7 +271,7 @@ button, input, select, textarea { font: inherit }
   background: var(--canvas);
   border: 0.5px solid var(--line);
   border-radius: 10px;
-  box-shadow: 0 1px 2px rgba(29, 29, 31, 0.05);
+  box-shadow: var(--shadow-card);
   padding: 10px 14px;
 }
 .gw-node::before, .gw-node::after {
@@ -260,12 +308,14 @@ button, input, select, textarea { font: inherit }
   width: 22px; height: 22px; flex: none;
   display: inline-flex; align-items: center; justify-content: center;
   border-radius: 6px;
-  background: color-mix(in srgb, var(--ph, var(--ink-48)) 13%, #fff);
+  background: color-mix(in srgb, var(--ph, var(--ink-48)) 13%, var(--canvas));
   color: var(--ph, var(--ink-48));
   font-size: 11px; font-weight: 700; letter-spacing: 0;
   user-select: none;
 }
 .gw-node .provider-icon { width: 26px; height: 26px; border-radius: 7px; font-size: 12px }
+
+.dark .provider-icon { color: color-mix(in srgb, var(--ph, var(--ink-48)) 45%, #fff) }
 
 /* Skeleton shimmer for streaming usage cards. */
 .skel {

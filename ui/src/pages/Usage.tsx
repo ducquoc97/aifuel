@@ -210,7 +210,7 @@ function ProviderCard({ p, rank, active }: { p: ProviderResult; rank: number; ac
     <div
       role="listitem"
       className={cn(
-        "relative overflow-hidden rounded-[18px] border-[0.5px] border-line bg-canvas px-5 py-4.5 shadow-[0_1px_2px_rgba(29,29,31,0.05)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[0_4px_14px_rgba(29,29,31,0.10),0_0_0_0.5px_rgba(29,29,31,0.04)]",
+        "relative overflow-hidden rounded-[18px] border-[0.5px] border-line bg-canvas px-5 py-4.5 shadow-[var(--shadow-card)] transition-all duration-200 hover:-translate-y-0.5 hover:shadow-[var(--shadow-hover)]",
       )}
     >
       {urgent && (
@@ -265,7 +265,7 @@ function ProviderCard({ p, rank, active }: { p: ProviderResult; rank: number; ac
 
 function SkeletonCard({ name }: { name: string }) {
   return (
-    <div role="listitem" aria-busy="true" className="pointer-events-none rounded-[18px] border-[0.5px] border-line bg-canvas px-5 py-4.5">
+    <div role="listitem" aria-busy="true" className="pointer-events-none min-h-[232px] rounded-[18px] border-[0.5px] border-line bg-canvas px-5 py-4.5">
       <div className="flex items-center gap-2.5 text-[15px] font-semibold">
         <Monogram name={name} />
         <span>{PROVIDER_NAME[name] || name.charAt(0).toUpperCase() + name.slice(1)}</span>
@@ -405,11 +405,11 @@ export default function Usage() {
               localStorage.setItem("autoRefresh", v ? "1" : "0");
             }}
           />
-          Auto-refresh
+          <span className="max-sm:hidden">Auto-refresh</span>
         </label>
         <Button onClick={() => load(true, false)} aria-label="Refresh data now">
           <RefreshCw className={cn(loading && "animate-spin")} />
-          Refresh
+          <span className="max-sm:hidden">Refresh</span>
         </Button>
       </>,
     );
@@ -453,7 +453,7 @@ export default function Usage() {
         ))}
       </div>
 
-      <footer className="px-0.5 pb-10 pt-5 text-xs leading-[1.45] tracking-[-0.004em] text-ink-ter">
+      <footer className={cn("px-0.5 pb-10 pt-5 text-xs leading-[1.45] tracking-[-0.004em] text-ink-ter", (expected === null || pending.length > 0) && "invisible")}>
         {autoRefresh && <span>Auto-refreshes every 5 minutes.</span>}
         <div className="mt-1.5 flex flex-wrap gap-x-4 gap-y-1.5" aria-label="Source legend">
           <span className="flex items-center gap-1.5">
