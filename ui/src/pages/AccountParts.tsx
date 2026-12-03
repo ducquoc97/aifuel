@@ -140,10 +140,6 @@ function ResetNote({ a, busy, onUseReset }: { a: AccountView; busy: boolean; onU
 export const coveredLimits = (a: AccountView) =>
   a.windows.filter((w) => (remaining(w) ?? 100) < 100).map((w) => w.label);
 
-// Quiet by default: Switch appears on hover or focus (always on touch), the rest lives in the menu.
-const REVEAL =
-  "opacity-0 transition-opacity group-hover:opacity-100 group-focus-within:opacity-100 pointer-coarse:opacity-100";
-
 export function AccountRow({
   a,
   busy,
@@ -179,16 +175,7 @@ export function AccountRow({
           <ResetNote a={a} busy={busy} onUseReset={onUseReset} />
         </>
       }
-      actions={
-        <>
-          {!a.active && (
-            <Button variant="ghost" size="sm" className={REVEAL} disabled={busy} onClick={onSwitch} aria-label={`Switch to ${name}`}>
-              Switch
-            </Button>
-          )}
-          <RowMenu label={`Actions for ${name}`} items={items} />
-        </>
-      }
+      actions={<RowMenu label={`Actions for ${name}`} items={items} />}
     >
       <Windows windows={a.windows} detail={a.detail} urgent={a.active} />
     </RowShell>
