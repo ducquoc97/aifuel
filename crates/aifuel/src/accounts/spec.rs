@@ -262,12 +262,98 @@ impl Spec {
 }
 
 fn read_claude(layout: &Layout) -> Result<Login, String> {
+    check_claude_write(layout)?;
     let credentials = std::fs::read(&layout.credentials)
         .map_err(|error| format!("could not read {}: {error}", layout.credentials.display()))?;
     let account = read_json(&layout.identity)
         .ok()
         .and_then(|config| config.get("oauthAccount").cloned());
     claude_login(credentials, account, &layout.credentials)
+}
+
+fn claude_write_marker(layout: &Layout) -> PathBuf {
+    layout.credentials.with_extension("json.aifuel-pending")
+}
+
+pub(super) fn claude_write_pending(layout: &Layout) -> Result<bool, String> {
+    let marker = claude_write_marker(layout);
+    marker
+        .try_exists()
+        .map_err(|error| format!("could not check {}: {error}", marker.display()))
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ClaudeWriteJournal {
+    old_identity: Option<Vec<u8>>,
+    old_credentials: Option<Vec<u8>>,
+    new_identity: Vec<u8>,
+    new_credentials: Vec<u8>,
+}
+
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("could not read {}: {error}", path.display())),
+    }
+}
+
+/// Recover a previously interrupted write. The caller must hold the account
+/// lock and must not run this while an external Claude process writes files.
+pub(super) fn recover_claude_write(layout: &Layout) -> Result<(), String> {
+    let marker = claude_write_marker(layout);
+    let Some(bytes) = read_optional(&marker)? else {
+        return Ok(());
+    };
+    let journal: ClaudeWriteJournal = serde_json::from_slice(&bytes).map_err(|_| {
+        format!(
+            "cannot recover {}; verify the Claude login manually",
+            marker.display()
+        )
+    })?;
+    let identity = read_optional(&layout.identity)?;
+    let credentials = read_optional(&layout.credentials)?;
+    if (identity != journal.old_identity && identity.as_ref() != Some(&journal.new_identity))
+        || (credentials != journal.old_credentials
+            && credentials.as_ref() != Some(&journal.new_credentials))
+    {
+        return Err(format!(
+            "cannot recover {} because Claude files changed externally; verify the login manually",
+            marker.display()
+        ));
+    }
+    if identity.as_ref() != Some(&journal.new_identity) {
+        if read_optional(&layout.identity)? != identity {
+            return Err(format!(
+                "cannot recover {} because Claude metadata changed externally",
+                marker.display()
+            ));
+        }
+        write_private(&layout.identity, &journal.new_identity)?;
+    }
+    if credentials.as_ref() != Some(&journal.new_credentials) {
+        if read_optional(&layout.credentials)? != credentials {
+            return Err(format!(
+                "cannot recover {} because Claude credentials changed externally",
+                marker.display()
+            ));
+        }
+        write_private(&layout.credentials, &journal.new_credentials)?;
+    }
+    std::fs::remove_file(&marker)
+        .map_err(|error| format!("could not clear {}: {error}", marker.display()))
+}
+
+fn check_claude_write(layout: &Layout) -> Result<(), String> {
+    let marker = claude_write_marker(layout);
+    match marker.try_exists() {
+        Ok(false) => Ok(()),
+        Ok(true) => Err(format!(
+            "an interrupted Claude account write needs repair; verify the login in Claude, then remove {}",
+            marker.display()
+        )),
+        Err(error) => Err(format!("could not check {}: {error}", marker.display())),
+    }
 }
 
 /// A Claude login from its credential file bytes and, when known, the
@@ -316,6 +402,7 @@ pub fn claude_login(
 /// Patch only `oauthAccount`: Claude rewrites the rest of `.claude.json`
 /// constantly, so everything else is carried over untouched.
 fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
+    check_claude_write(layout)?;
     if login.oauth_account.is_none() && !layout.identity.exists() {
         return write_private(&layout.credentials, &login.credentials);
     }
@@ -343,20 +430,37 @@ fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
         object.remove("oauthAccount");
     }
     let bytes = serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?;
-    write_private(&layout.identity, &bytes)?;
+    let marker = claude_write_marker(layout);
+    let journal = ClaudeWriteJournal {
+        old_identity: previous.clone(),
+        old_credentials: read_optional(&layout.credentials)?,
+        new_identity: bytes.clone(),
+        new_credentials: login.credentials.clone(),
+    };
+    let journal_bytes = serde_json::to_vec(&journal).map_err(|error| error.to_string())?;
+    write_private(&marker, &journal_bytes)?;
+    if let Err(error) = write_private(&layout.identity, &bytes) {
+        let _ = std::fs::remove_file(&marker);
+        return Err(error);
+    }
     if let Err(error) = write_private(&layout.credentials, &login.credentials) {
         let restore = match previous {
             Some(previous) => write_private(&layout.identity, &previous),
             None => std::fs::remove_file(&layout.identity).map_err(|error| error.to_string()),
         };
         return match restore {
-            Ok(()) => Err(error),
+            Ok(()) => {
+                let _ = std::fs::remove_file(&marker);
+                Err(error)
+            }
             Err(restore_error) => Err(format!(
                 "{error}; could not restore {}: {restore_error}",
                 layout.identity.display()
             )),
         };
     }
+    std::fs::remove_file(&marker)
+        .map_err(|error| format!("could not clear {}: {error}", marker.display()))?;
     Ok(())
 }
 

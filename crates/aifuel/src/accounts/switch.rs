@@ -22,9 +22,15 @@ pub struct SwitchReport {
 pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
     let _lock = store.lock()?;
     let target = store.find(provider, id)?;
-    let target_login = store.read_profile(&target)?;
     let spec = provider.spec();
     let layout = spec.default_layout(store.home());
+    if provider == Provider::Claude {
+        super::spec::recover_claude_write(&layout)?;
+        super::spec::recover_claude_write(
+            &spec.profile_layout(&store.profile_dir(provider, &target.id)),
+        )?;
+    }
+    let target_login = store.read_profile(&target)?;
 
     let mut previous = None;
     let mut saved = None;
