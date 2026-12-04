@@ -31,7 +31,7 @@ pub struct AddBody {
 pub async fn list(force: bool) -> Result<Value, String> {
     let store = Store::from_environment()?;
     let report = if ops::autosave_enabled() {
-        ops::ensure_active_saved(&store)
+        ops::ensure_active_saved(&store, None)
     } else {
         ops::AutoSave::default()
     };

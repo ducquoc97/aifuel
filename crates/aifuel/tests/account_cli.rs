@@ -27,6 +27,7 @@ fn run(home: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("AIFUEL_CLAUDE_USAGE_URL", "http://127.0.0.1:1")
         .env_remove("AIFUEL_ACCOUNT_AUTOSAVE")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
@@ -300,4 +301,65 @@ fn removing_an_active_account_does_not_autosave_it_again() {
     sign_in(home, "u1", "ann@example.com");
     aifuel(home, &["account", "list"]);
     assert_eq!(profiles(home, "claude"), ["bob"]);
+}
+
+#[test]
+fn current_only_saves_the_selected_provider() {
+    let directory = TestDirectory::new("account-filtered-autosave");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    aifuel(home, &["account", "current", "codex"]);
+    assert!(!home.join(".config/aifuel/accounts.json").exists());
+    aifuel(home, &["account", "current", "claude"]);
+    assert!(home.join(".config/aifuel/accounts.json").exists());
+}
+
+#[test]
+fn empty_identity_is_not_saved() {
+    let directory = TestDirectory::new("account-empty-identity");
+    let home = directory.path();
+    sign_in(home, " ", "ann@example.com");
+    aifuel(home, &["account", "current", "claude"]);
+    assert!(!home.join(".config/aifuel/accounts.json").exists());
+}
+
+#[test]
+fn auto_retries_autosave_after_a_busy_lock() {
+    let directory = TestDirectory::new("account-auto-retry");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    let lock = home.join(".config/aifuel/accounts/.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, "busy").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aifuel"))
+        .env("HOME", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env("AIFUEL_CLAUDE_USAGE_URL", "http://127.0.0.1:1")
+        .env_remove("AIFUEL_ACCOUNT_AUTOSAVE")
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .args([
+            "account",
+            "auto",
+            "--provider",
+            "claude",
+            "--interval",
+            "1s",
+        ])
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    fs::remove_file(lock).unwrap();
+    let index = home.join(".config/aifuel/accounts.json");
+    for _ in 0..30 {
+        if index.exists() {
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(100));
+    }
+    let saved = index.exists();
+    child.kill().unwrap();
+    child.wait().unwrap();
+    assert!(saved, "auto did not retry saving after lock was released");
 }

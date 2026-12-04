@@ -86,8 +86,9 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         None => store.load()?.settings.auto_threshold_percent,
     };
     let runtime = runtime()?;
-    autosave(&store);
+    let mut warnings = Vec::new();
     loop {
+        warnings = autosave(&store, provider, &warnings);
         for candidate in PROVIDERS
             .into_iter()
             .filter(|p| provider.is_none_or(|only| only == *p))

@@ -37,9 +37,12 @@ pub fn autosave_enabled() -> bool {
 /// has an identity and matches no saved account. Local files only: no
 /// network, no token refresh. Idempotent. A busy accounts lock skips the
 /// save quietly, so read paths never wait. Callers check `autosave_enabled`.
-pub fn ensure_active_saved(store: &Store) -> AutoSave {
+pub fn ensure_active_saved(store: &Store, only: Option<Provider>) -> AutoSave {
     let mut report = AutoSave::default();
-    for provider in PROVIDERS {
+    for provider in PROVIDERS
+        .into_iter()
+        .filter(|p| only.is_none_or(|only| only == *p))
+    {
         match save_if_unsaved(store, provider) {
             Ok(Some(account)) => report.saved.push(account),
             Ok(None) => {}

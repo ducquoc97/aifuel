@@ -286,6 +286,7 @@ pub fn claude_login(
         value
             .and_then(|object| object.get(key))
             .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
     };
     let identity = text(account.as_ref(), "accountUuid")
@@ -351,8 +352,12 @@ fn read_codex(layout: &Layout) -> Result<Login, String> {
             .as_ref()
             .and_then(|claims| claims.get(key))
             .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
     };
-    let account_id = tokens.get("account_id").and_then(Value::as_str);
+    let account_id = tokens
+        .get("account_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty());
     // The workspace id alone is shared by every member of a team plan, so
     // the user id distinguishes people inside it.
     let identity = match (claim("sub"), account_id) {

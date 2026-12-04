@@ -170,7 +170,16 @@ impl Store {
                         .and_then(|time| time.elapsed().ok())
                         .is_some_and(|age| age > LOCK_STALE);
                     if stale {
-                        let _ = fs::remove_file(&path);
+                        match fs::remove_file(&path) {
+                            Ok(()) => {}
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                            Err(error) => {
+                                return Err(format!(
+                                    "could not remove stale lock {}: {error}",
+                                    path.display()
+                                ));
+                            }
+                        }
                     } else if started.elapsed() > wait {
                         return Ok(None);
                     } else {
