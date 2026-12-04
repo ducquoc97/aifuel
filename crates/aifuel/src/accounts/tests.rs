@@ -4,7 +4,13 @@ use super::quota::{AccountView, Candidate, pick_best};
 use super::run::{Session, choose, leading_options, stop};
 use super::spec::Provider;
 use super::store::{AddOutcome, Store};
-use super::switch::switch;
+fn switch(
+    store: &Store,
+    provider: Provider,
+    id: &str,
+) -> Result<super::switch::SwitchReport, String> {
+    super::switch::switch_checked(store, provider, id, None, true)
+}
 use aifuel_core::QuotaWindow;
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;

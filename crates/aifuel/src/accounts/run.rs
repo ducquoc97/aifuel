@@ -387,6 +387,9 @@ impl<'a> Session<'a> {
     /// Move the scratch login to the best other account, if one is better.
     async fn swap_to_best(&mut self) -> Result<bool, String> {
         let provider = self.current.provider;
+        if provider == Provider::Claude {
+            return Ok(false);
+        }
         let views = collect_views(self.store, Some(provider), false).await?;
         let mut others = candidates(&views, provider, false);
         others.retain(|candidate| candidate.id != self.current.id);
@@ -476,10 +479,17 @@ impl<'a> Session<'a> {
                 }
             };
             if !swapped {
-                eprintln!(
-                    "aifuel: {} is out of quota and no other account has any",
-                    self.current.label
-                );
+                if self.current.provider == Provider::Claude {
+                    eprintln!(
+                        "aifuel: {} is out of quota; automatic Claude rotation is disabled",
+                        self.current.label
+                    );
+                } else {
+                    eprintln!(
+                        "aifuel: {} is out of quota and no other account has any",
+                        self.current.label
+                    );
+                }
                 return Ok(code);
             }
             args = options.clone();
@@ -490,7 +500,7 @@ impl<'a> Session<'a> {
     }
 
     /// Wait for the child while polling the account's quota once per
-    /// interval. Claude is switched in place; Codex is stopped when exhausted.
+    /// interval. Claude stays on its current account; Codex is stopped when exhausted.
     /// Meanwhile note which conversation the child is writing, so a relaunch
     /// resumes this session and not another one sharing the store.
     async fn watch(

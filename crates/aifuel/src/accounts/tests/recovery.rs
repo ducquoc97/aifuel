@@ -407,6 +407,7 @@ fn quota_selected_switch_refuses_a_replaced_identity() {
         Provider::Claude,
         &bob.id,
         Some(&bob.identity),
+        true,
     )
     .err()
     .unwrap();
@@ -514,4 +515,21 @@ fn run_accepts_formatting_only_profile_change_before_token_refresh() {
     fs::write(&scratch, serde_json::to_vec(&refreshed).unwrap()).unwrap();
     session.finish().unwrap();
     assert_eq!(read(profile), refreshed);
+}
+
+#[test]
+fn claude_switch_boundary_requires_offline_confirmation() {
+    let store = scratch();
+    write_claude_login(&store, "bob", "bob@example.com", "fake-bob");
+    let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    let credentials = store.home().join(".claude/.credentials.json");
+    let before = fs::read(&credentials).unwrap();
+    let error = super::super::switch::switch(&store, Provider::Claude, &bob.id)
+        .err()
+        .unwrap();
+    assert!(error.contains("--offline-confirmed"));
+    assert_eq!(fs::read(&credentials).unwrap(), before);
+    super::super::switch::switch_offline_confirmed(&store, Provider::Claude, &bob.id).unwrap();
+    assert_ne!(fs::read(credentials).unwrap(), before);
 }

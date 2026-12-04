@@ -90,7 +90,7 @@ fn the_active_account_is_named_even_before_it_is_saved_and_switch_reports_both_s
         "{saved}"
     );
 
-    let switched = aifuel(home, &["account", "switch", "ann"]);
+    let switched = aifuel(home, &["account", "switch", "ann", "--offline-confirmed"]);
     assert!(
         switched.contains("bob (bob@example.com) -> ann (ann@example.com)"),
         "{switched}"
@@ -112,7 +112,7 @@ fn switching_away_from_an_unsaved_login_saves_it_first_and_switching_back_restor
     let credentials = home.join(".claude/.credentials.json");
     let original = fs::read(&credentials).unwrap();
 
-    let switched = aifuel(home, &["account", "switch", "bob"]);
+    let switched = aifuel(home, &["account", "switch", "bob", "--offline-confirmed"]);
     assert!(
         switched.contains("Saved the current login as ann (ann@example.com) before switching"),
         "{switched}"
@@ -124,7 +124,7 @@ fn switching_away_from_an_unsaved_login_saves_it_first_and_switching_back_restor
     );
     assert_ne!(fs::read(&credentials).unwrap(), original);
 
-    aifuel(home, &["account", "switch", "ann"]);
+    aifuel(home, &["account", "switch", "ann", "--offline-confirmed"]);
     assert_eq!(fs::read(&credentials).unwrap(), original);
 }
 
@@ -144,7 +144,7 @@ fn a_failed_save_aborts_the_switch_and_leaves_the_login_untouched() {
     }
     fs::create_dir(&dismissed).unwrap();
 
-    let output = run(home, &["account", "switch", "bob"]);
+    let output = run(home, &["account", "switch", "bob", "--offline-confirmed"]);
     assert!(!output.status.success());
     let error = String::from_utf8_lossy(&output.stderr);
     assert!(
@@ -352,10 +352,30 @@ fn empty_identity_is_not_saved() {
 }
 
 #[test]
+fn auto_refuses_claude_without_touching_login() {
+    let directory = TestDirectory::new("account-auto-claude-offline");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    let credentials = home.join(".claude/.credentials.json");
+    let before = fs::read(&credentials).unwrap();
+    let output = run(home, &["account", "auto", "--provider", "claude", "--once"]);
+    assert!(!output.status.success());
+    assert!(
+        String::from_utf8_lossy(&output.stderr).contains("automatic Claude switching is disabled")
+    );
+    assert_eq!(fs::read(credentials).unwrap(), before);
+}
+
+#[test]
 fn auto_retries_autosave_after_a_busy_lock() {
     let directory = TestDirectory::new("account-auto-retry");
     let home = directory.path();
-    sign_in(home, "u1", "ann@example.com");
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    fs::write(
+        home.join(".codex/auth.json"),
+        r#"{"tokens":{"account_id":"user","access_token":"fake"}}"#,
+    )
+    .unwrap();
     let lock = support::ai_fuel_config_dir(home).join("accounts/.lock");
     fs::create_dir_all(lock.parent().unwrap()).unwrap();
     let held = fs::File::create(&lock).unwrap();
@@ -367,14 +387,7 @@ fn auto_retries_autosave_after_a_busy_lock() {
         .env("AIFUEL_CLAUDE_USAGE_URL", "http://127.0.0.1:1")
         .env_remove("AIFUEL_ACCOUNT_AUTOSAVE")
         .env_remove("CLAUDE_CONFIG_DIR")
-        .args([
-            "account",
-            "auto",
-            "--provider",
-            "claude",
-            "--interval",
-            "1s",
-        ])
+        .args(["account", "auto", "--provider", "codex", "--interval", "1s"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .spawn()
@@ -596,7 +609,10 @@ fn switch_refuses_interrupted_claude_write_and_preserves_credentials() {
     let journal = serde_json::json!({"old_identity": old_identity, "old_credentials": old_credentials, "new_identity": new_identity, "new_credentials": new_credentials});
     fs::write(&marker, serde_json::to_vec(&journal).unwrap()).unwrap();
     fs::write(&identity, &new_identity).unwrap();
-    let output = run(home, &["account", "switch", "claude", "bob"]);
+    let output = run(
+        home,
+        &["account", "switch", "claude", "bob", "--offline-confirmed"],
+    );
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("cannot recover"));
     assert_eq!(fs::read(&credentials).unwrap(), old_credentials);
@@ -619,7 +635,10 @@ fn switch_refuses_profile_with_different_identity_and_preserves_default() {
     sign_in(home, "ua", "ann@example.com");
     let credentials = home.join(".claude/.credentials.json");
     let previous = fs::read(&credentials).unwrap();
-    let output = run(home, &["account", "switch", "claude", "bob"]);
+    let output = run(
+        home,
+        &["account", "switch", "claude", "bob", "--offline-confirmed"],
+    );
     assert!(!output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("profile does not match"));
     assert_eq!(fs::read(credentials).unwrap(), previous);
@@ -627,3 +646,23 @@ fn switch_refuses_profile_with_different_identity_and_preserves_default() {
 
 #[path = "account_cli/repair.rs"]
 mod repair;
+
+#[test]
+fn claude_switch_requires_offline_confirmation_before_writing() {
+    let directory = TestDirectory::new("account-cli-offline-switch");
+    let home = directory.path();
+    sign_in(home, "ub", "bob@example.com");
+    aifuel(home, &["account", "add", "claude"]);
+    sign_in(home, "ua", "ann@example.com");
+    let credentials = home.join(".claude/.credentials.json");
+    let before = fs::read(&credentials).unwrap();
+    let output = run(home, &["account", "switch", "claude", "bob"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("--offline-confirmed"));
+    assert_eq!(fs::read(&credentials).unwrap(), before);
+    aifuel(
+        home,
+        &["account", "switch", "claude", "bob", "--offline-confirmed"],
+    );
+    assert_ne!(fs::read(&credentials).unwrap(), before);
+}

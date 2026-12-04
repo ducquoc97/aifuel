@@ -73,7 +73,7 @@ Usage: aifuel account list [--json]
        aifuel account current [claude|codex|copilot]
        aifuel account add [claude|codex|copilot] [--id ID] [--login]
        aifuel account import [claude|codex|copilot] FILE [--id ID]
-       aifuel account switch [claude|codex|copilot] ID|--best
+       aifuel account switch [claude|codex|copilot] ID|--best [--offline-confirmed]
        aifuel account rename [claude|codex|copilot] OLD NEW
        aifuel account remove [claude|codex|copilot] ID
        aifuel account run ID|--auto [--provider claude|codex|copilot] -- COMMAND [ARGS...]
@@ -89,18 +89,18 @@ accepts aliases (anthropic, claude-code, openai) in any letter case.
 add snapshots the current default login; --login signs a new one in instead.
 The ID is derived from the email (will.nguyen@x.com -> will-nguyen);
 change it any time with rename.
-switch makes an account the default login. Claude Code picks the new login
-up on its next request; Codex and Copilot need a restart (codex resume --last,
-copilot --continue).
-run keeps the default login untouched and, when the session hits its quota,
-moves to the best other account and resumes the same conversation.
+switch makes an account the default login. For Claude, stop Claude and all
+other processes that can modify its login, then pass --offline-confirmed.
+Keep them stopped until the switch finishes. Codex and Copilot need a restart.
+run keeps the default login untouched. Automatic account rotation is disabled
+for Claude to avoid overwriting credentials while the session is running.
 
 Examples:
   aifuel account list                  show accounts and quota
   aifuel account current               which account is active
   aifuel account add claude            register the current Claude login
   aifuel account rename quoc work      rename account quoc to work
-  aifuel account switch work           make it the default login
+  aifuel account switch work --offline-confirmed  make a stopped Claude login default
   aifuel account run work -- claude    run Claude on it without switching
 Aliases: ls = list, rm = remove, use = switch, mv = rename.";
 
@@ -195,7 +195,9 @@ fn list(args: &[String]) -> Result<u8, String> {
         return Ok(0);
     }
     let states = active_states(&store, None)?;
-    let any_login = states.iter().any(|(_, state)| state.as_ref() != Some(&Active::SignedOut));
+    let any_login = states
+        .iter()
+        .any(|(_, state)| state.as_ref() != Some(&Active::SignedOut));
     if views.is_empty() && !any_login {
         println!("No accounts registered. Run `aifuel account add claude`, `codex` or `copilot`.");
         return Ok(0);
@@ -208,7 +210,10 @@ fn list(args: &[String]) -> Result<u8, String> {
         println!(
             "{}: active = {}",
             provider.spec().name,
-            state.as_ref().map_or_else(|| "unknown (see warning)".to_owned(), |s| describe_active(*provider, s))
+            state.as_ref().map_or_else(
+                || "unknown (see warning)".to_owned(),
+                |s| describe_active(*provider, s)
+            )
         );
         for view in mine {
             print_view(view);
@@ -239,7 +244,10 @@ pub(super) fn autosave(store: &Store, only: Option<Provider>, previous: &[String
 }
 
 /// Every provider's default-login state, skipping none (callers filter).
-fn active_states(store: &Store, only: Option<Provider>) -> Result<Vec<(Provider, Option<Active>)>, String> {
+fn active_states(
+    store: &Store,
+    only: Option<Provider>,
+) -> Result<Vec<(Provider, Option<Active>)>, String> {
     let mut states = Vec::new();
     for provider in PROVIDERS
         .into_iter()
@@ -284,7 +292,10 @@ fn current(args: &[String]) -> Result<u8, String> {
             println!(
                 "{}: active = {}",
                 provider.as_str(),
-                state.as_ref().map_or_else(|| "unknown (see warning)".to_owned(), |s| describe_active(provider, s))
+                state.as_ref().map_or_else(
+                    || "unknown (see warning)".to_owned(),
+                    |s| describe_active(provider, s)
+                )
             );
         }
     }
@@ -409,7 +420,12 @@ fn report_added(label: &str, id: &str, provider: Provider, outcome: &AddOutcome)
     println!("{verb} {name} account {label}");
     println!("  id:           {id}");
     println!("  rename it:    aifuel account rename {name} {id} NEW_ID");
-    println!("  make default: aifuel account switch {name} {id}");
+    let confirmation = if provider == Provider::Claude {
+        " --offline-confirmed"
+    } else {
+        ""
+    };
+    println!("  make default: aifuel account switch {name} {id}{confirmation}");
 }
 
 /// Split `[PROVIDER] WORD...` where the provider may be left off.
@@ -438,8 +454,14 @@ fn sole_provider(store: &Store) -> Result<Provider, String> {
 }
 
 fn switch_command(args: &[String]) -> Result<u8, String> {
+    let offline_confirmed = args.iter().any(|arg| arg == "--offline-confirmed");
+    let filtered: Vec<String> = args
+        .iter()
+        .filter(|arg| *arg != "--offline-confirmed")
+        .cloned()
+        .collect();
     let (provider, rest) = split_provider(
-        args,
+        &filtered,
         1,
         "switch [PROVIDER] ID|--best\nexample: aifuel account switch mxm",
     )?;
@@ -450,6 +472,7 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
                 Some(provider) => provider,
                 None => sole_provider(&store)?,
             };
+            switch::require_offline_confirmation(provider, offline_confirmed)?;
             let (id, identity) = auto::best_other(&store, provider)?;
             (provider, id, identity)
         }
@@ -461,7 +484,7 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
             (account.provider, account.id, account.identity)
         }
     };
-    let report = switch::switch_checked(&store, provider, &id, Some(&identity))?;
+    let report = switch::switch_checked(&store, provider, &id, Some(&identity), offline_confirmed)?;
     if let Some(saved) = &report.saved {
         println!(
             "Saved the current login as {} ({}) before switching",
@@ -490,7 +513,11 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
 pub(super) fn print_resume_hint(provider: Provider) {
     let spec = provider.spec();
     let resume = (spec.resume_args)(None).join(" ");
-    if spec.live_reload {
+    if provider == Provider::Claude {
+        println!(
+            "Start Claude again after the switch. To reopen the last conversation: claude {resume}"
+        );
+    } else if spec.live_reload {
         println!(
             "A running {name} session picks the new login up on its next request; to reopen the last conversation in a new one: {name} {resume}",
             name = provider.as_str()

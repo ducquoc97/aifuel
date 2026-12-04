@@ -11,6 +11,7 @@ export interface AccountWindow {
 export interface AccountView {
   provider: "claude" | "codex" | "copilot";
   id: string;
+  selection: string;
   label: string;
   active: boolean;
   plan?: string | null;

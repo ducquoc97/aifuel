@@ -332,7 +332,8 @@ mod tests {
             .find(|(account, _, _, _)| account.id == "second")
             .unwrap();
         assert!(active);
-        super::super::switch::switch(&store, Provider::Claude, "first").unwrap();
+        super::super::switch::switch_checked(&store, Provider::Claude, "first", None, true)
+            .unwrap();
         assert!(matching_identity(&home.join(".claude.json"), "second").is_none());
 
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
