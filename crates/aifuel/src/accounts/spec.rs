@@ -286,8 +286,18 @@ pub fn claude_login(
         value
             .and_then(|object| object.get(key))
             .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
     };
+    if let (Some(metadata_id), Some(token_id)) = (
+        text(account.as_ref(), "accountUuid"),
+        text(Some(oauth), "accountUuid"),
+    ) && metadata_id != token_id
+    {
+        return Err(
+            "Claude account metadata does not match the active login credential".to_owned(),
+        );
+    }
     let identity = text(account.as_ref(), "accountUuid")
         .or_else(|| text(Some(oauth), "accountUuid"))
         .ok_or_else(|| {
@@ -306,22 +316,48 @@ pub fn claude_login(
 /// Patch only `oauthAccount`: Claude rewrites the rest of `.claude.json`
 /// constantly, so everything else is carried over untouched.
 fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
-    write_private(&layout.credentials, &login.credentials)?;
-    let Some(account) = &login.oauth_account else {
-        return Ok(());
+    if login.oauth_account.is_none() && !layout.identity.exists() {
+        return write_private(&layout.credentials, &login.credentials);
+    }
+    let previous = match std::fs::read(&layout.identity) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "could not read {}: {error}",
+                layout.identity.display()
+            ));
+        }
     };
-    let mut config = if layout.identity.exists() {
-        read_json(&layout.identity)?
-    } else {
-        // A fresh profile skips Claude's first-run onboarding.
-        json!({ "hasCompletedOnboarding": true })
+    let mut config: Value = match &previous {
+        Some(bytes) => serde_json::from_slice(bytes)
+            .map_err(|error| format!("{} is not valid JSON: {error}", layout.identity.display()))?,
+        None => json!({ "hasCompletedOnboarding": true }),
     };
-    config
+    let object = config
         .as_object_mut()
-        .ok_or_else(|| format!("{} is not a JSON object", layout.identity.display()))?
-        .insert("oauthAccount".to_owned(), account.clone());
+        .ok_or_else(|| format!("{} is not a JSON object", layout.identity.display()))?;
+    if let Some(account) = &login.oauth_account {
+        object.insert("oauthAccount".to_owned(), account.clone());
+    } else {
+        object.remove("oauthAccount");
+    }
     let bytes = serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?;
-    write_private(&layout.identity, &bytes)
+    write_private(&layout.identity, &bytes)?;
+    if let Err(error) = write_private(&layout.credentials, &login.credentials) {
+        let restore = match previous {
+            Some(previous) => write_private(&layout.identity, &previous),
+            None => std::fs::remove_file(&layout.identity).map_err(|error| error.to_string()),
+        };
+        return match restore {
+            Ok(()) => Err(error),
+            Err(restore_error) => Err(format!(
+                "{error}; could not restore {}: {restore_error}",
+                layout.identity.display()
+            )),
+        };
+    }
+    Ok(())
 }
 
 fn read_codex(layout: &Layout) -> Result<Login, String> {
@@ -333,6 +369,18 @@ fn read_codex(layout: &Layout) -> Result<Login, String> {
             layout.credentials.display()
         )
     })?;
+    if parsed
+        .get("auth_mode")
+        .is_some_and(|mode| !mode.is_null() && mode.as_str() != Some("chatgpt"))
+        || parsed
+            .get("OPENAI_API_KEY")
+            .is_some_and(|key| !key.is_null())
+    {
+        return Err(format!(
+            "{} is not an unambiguous ChatGPT login",
+            layout.credentials.display()
+        ));
+    }
     let tokens = parsed
         .get("tokens")
         .filter(|tokens| tokens.is_object())
@@ -351,8 +399,12 @@ fn read_codex(layout: &Layout) -> Result<Login, String> {
             .as_ref()
             .and_then(|claims| claims.get(key))
             .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
     };
-    let account_id = tokens.get("account_id").and_then(Value::as_str);
+    let account_id = tokens
+        .get("account_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty());
     // The workspace id alone is shared by every member of a team plan, so
     // the user id distinguishes people inside it.
     let identity = match (claim("sub"), account_id) {

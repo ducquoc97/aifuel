@@ -17,6 +17,7 @@ aifuel-providers = { path = "../aifuel-providers", version = "0.1" }
 aifuel-runtime = { path = "../aifuel-runtime", version = "0.1" }
 base64 = "0.22"
 chrono.workspace = true
+fs4 = "1.1"
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true

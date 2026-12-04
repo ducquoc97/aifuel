@@ -28,7 +28,31 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
 
     let mut previous = None;
     let mut saved = None;
-    if let Ok(current) = spec.read_login(&layout) {
+    let current = match spec.read_login(&layout) {
+        Ok(login) => Some(login),
+        Err(error) => match layout.credentials.try_exists() {
+            Ok(false) => None,
+            Ok(true)
+                if provider == Provider::Copilot
+                    && super::copilot::signed_out_config(&layout.credentials) =>
+            {
+                None
+            }
+            Ok(true) => {
+                return Err(format!(
+                    "could not safely read the current {} login: {error}; nothing was changed",
+                    provider.as_str()
+                ));
+            }
+            Err(check_error) => {
+                return Err(format!(
+                    "could not check current {} credentials: {check_error}; nothing was changed",
+                    provider.as_str()
+                ));
+            }
+        },
+    };
+    if let Some(current) = current {
         previous =
             store.load()?.accounts.into_iter().find(|account| {
                 account.provider == provider && account.identity == current.identity

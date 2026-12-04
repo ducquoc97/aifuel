@@ -65,7 +65,8 @@ Usage: aifuel account list [--json]
 
 Manage several Claude Code, Codex CLI and GitHub Copilot logins.
 list shows every account with its quota and marks the active one;
-current shows only which account is active, instantly and offline.
+current shows only which account is active, offline; like list, it saves a
+default login that is not saved yet (AIFUEL_ACCOUNT_AUTOSAVE=0 turns that off).
 The provider is optional wherever the ID is unique across providers, and
 accepts aliases (anthropic, claude-code, openai) in any letter case.
 add snapshots the current default login; --login signs a new one in instead.
@@ -99,6 +100,7 @@ fn list(args: &[String]) -> Result<u8, String> {
         }
     }
     let store = Store::from_environment()?;
+    autosave(&store, None, &[]);
     let views = runtime()?.block_on(collect_views(&store, None, false))?;
     if json {
         let text = serde_json::to_string_pretty(&serde_json::json!({ "accounts": views }))
@@ -129,6 +131,27 @@ fn list(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+/// Save unsaved default logins, reporting on stderr; never fails the caller.
+pub(super) fn autosave(store: &Store, only: Option<Provider>, previous: &[String]) -> Vec<String> {
+    if !ops::autosave_enabled() {
+        return Vec::new();
+    }
+    let report = ops::ensure_active_saved(store, only);
+    for account in &report.saved {
+        eprintln!(
+            "Saved the current {} login as {}",
+            account.provider.as_str(),
+            account.id
+        );
+    }
+    for warning in &report.warnings {
+        if !previous.contains(warning) {
+            eprintln!("aifuel: {warning}");
+        }
+    }
+    report.warnings
+}
+
 /// Every provider's default-login state, skipping none (callers filter).
 fn active_states(store: &Store, only: Option<Provider>) -> Result<Vec<(Provider, Active)>, String> {
     PROVIDERS
@@ -157,6 +180,7 @@ fn current(args: &[String]) -> Result<u8, String> {
         _ => return Err("usage: aifuel account current [PROVIDER]".to_owned()),
     };
     let store = Store::from_environment()?;
+    autosave(&store, only, &[]);
     let has_accounts = store.load()?.accounts;
     for (provider, state) in active_states(&store, only)? {
         let known = has_accounts.iter().any(|a| a.provider == provider);

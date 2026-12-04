@@ -1,7 +1,7 @@
 //! `aifuel account auto`: move the default login to the best account when
 //! the active one is nearly out of quota.
 
-use super::cli::{next_value, parse_provider, print_resume_hint, runtime};
+use super::cli::{autosave, next_value, parse_provider, print_resume_hint, runtime};
 use super::quota::{AccountView, candidates, collect_views, pick_best};
 use super::spec::{PROVIDERS, Provider};
 use super::store::Store;
@@ -86,7 +86,9 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         None => store.load()?.settings.auto_threshold_percent,
     };
     let runtime = runtime()?;
+    let mut warnings = Vec::new();
     loop {
+        warnings = autosave(&store, provider, &warnings);
         for candidate in PROVIDERS
             .into_iter()
             .filter(|p| provider.is_none_or(|only| only == *p))

@@ -528,6 +528,157 @@ fn copilot_switch_changes_only_the_active_user_and_a_profile_holds_one_user() {
     assert_eq!(config["loggedInUsers"].as_array().unwrap().len(), 2);
 }
 
+#[test]
+fn copilot_profile_excludes_tokens_for_other_hosts_with_a_port() {
+    let store = scratch();
+    let dir = store.home().join(".copilot");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("config.json"),
+        json!({
+            "lastLoggedInUser": {"host": "https://enterprise.example", "login": "8443"},
+            "copilotTokens": {
+                "https://enterprise.example:8443": "active-fake-token",
+                "https://enterprise.example:8443:bob": "other-fake-token"
+            },
+            "authTokens": {
+                "https://enterprise.example:8443:github": {"token": "active-auth"},
+                "https://enterprise.example:8443:bob:github": {"token": "other-auth"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    snapshot_default(&store, Provider::Copilot, None).unwrap();
+    let profile = fs::read_to_string(
+        store
+            .profile_dir(Provider::Copilot, "8443")
+            .join("config.json"),
+    )
+    .unwrap();
+    assert!(profile.contains("active-fake-token"));
+    assert!(profile.contains("active-auth"));
+    assert!(!profile.contains("other-fake-token"));
+    assert!(!profile.contains("other-auth"));
+}
+
+#[test]
+fn switch_refuses_to_overwrite_unreadable_or_conflicting_credentials() {
+    let store = scratch();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    snapshot_default(&store, Provider::Claude, None).unwrap();
+    let path = store.home().join(".claude/.credentials.json");
+    let mismatched = br#"{"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}"#;
+    fs::write(&path, mismatched).unwrap();
+    assert!(switch(&store, Provider::Claude, "ann").is_err());
+    assert_eq!(fs::read(&path).unwrap(), mismatched);
+
+    let codex = store.home().join(".codex/auth.json");
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    fs::write(
+        &codex,
+        codex_auth("id", "user@example.com", "workspace", "fake"),
+    )
+    .unwrap();
+    let (target, _) = snapshot_default(&store, Provider::Codex, None).unwrap();
+    let mixed = br#"{"auth_mode":"apikey","OPENAI_API_KEY":"fake-key","tokens":{"account_id":"workspace","access_token":"fake"}}"#;
+    fs::write(&codex, mixed).unwrap();
+    assert!(switch(&store, Provider::Codex, &target.id).is_err());
+    assert_eq!(fs::read(&codex).unwrap(), mixed);
+    fs::remove_file(&codex).unwrap();
+    assert!(switch(&store, Provider::Codex, &target.id).is_ok());
+}
+
+#[test]
+fn switch_to_claude_profile_without_metadata_drops_stale_metadata_only() {
+    let store = scratch();
+    let home = store.home();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(
+        home.join(".claude/.credentials.json"),
+        json!({"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}).to_string(),
+    )
+    .unwrap();
+    let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    switch(&store, Provider::Claude, &bob.id).unwrap();
+    let metadata = read(home.join(".claude.json"));
+    assert!(metadata.get("oauthAccount").is_none());
+    assert_eq!(metadata["numStartups"], 7);
+    assert_eq!(store.active(Provider::Claude).unwrap().unwrap().id, bob.id);
+}
+
+#[test]
+fn switch_preserves_claude_credentials_if_metadata_is_invalid() {
+    let store = scratch();
+    let home = store.home();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    let credentials = home.join(".claude/.credentials.json");
+    fs::write(
+        &credentials,
+        json!({"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}).to_string(),
+    )
+    .unwrap();
+    let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
+    let ann = json!({"claudeAiOauth":{"accountUuid":"ann","accessToken":"fake-ann"}}).to_string();
+    fs::write(&credentials, &ann).unwrap();
+    let metadata = home.join(".claude.json");
+    fs::write(&metadata, "{ malformed").unwrap();
+    assert!(switch(&store, Provider::Claude, &bob.id).is_err());
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), ann);
+    assert_eq!(fs::read_to_string(metadata).unwrap(), "{ malformed");
+}
+
+#[test]
+fn switch_preserves_claude_credentials_if_metadata_write_fails() {
+    let store = scratch();
+    write_claude_login(&store, "bob", "bob@example.com", "fake-bob");
+    let (bob, _) = snapshot_default(&store, Provider::Claude, None).unwrap();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    let credentials = store.home().join(".claude/.credentials.json");
+    let metadata = store.home().join(".claude.json");
+    let before_credentials = fs::read(&credentials).unwrap();
+    let before_metadata = fs::read(&metadata).unwrap();
+    let temp = store
+        .home()
+        .join(format!("..claude.json.aifuel-{}.tmp", std::process::id()));
+    fs::create_dir(&temp).unwrap();
+    assert!(switch(&store, Provider::Claude, &bob.id).is_err());
+    assert_eq!(fs::read(credentials).unwrap(), before_credentials);
+    assert_eq!(fs::read(metadata).unwrap(), before_metadata);
+}
+
+#[test]
+fn autosave_preserves_unregistered_profile_on_disk() {
+    let store = scratch();
+    write_claude_login(&store, "ann", "ann@example.com", "new-fake-token");
+    let orphan = store.profile_dir(Provider::Claude, "ann");
+    fs::create_dir_all(&orphan).unwrap();
+    let path = orphan.join(".credentials.json");
+    fs::write(&path, "orphan-fake-token").unwrap();
+    let result = super::ops::ensure_active_saved(&store, Some(Provider::Claude));
+    assert!(result.saved.is_empty());
+    assert!(!result.warnings.is_empty());
+    assert_eq!(fs::read_to_string(path).unwrap(), "orphan-fake-token");
+}
+
+#[test]
+fn switch_from_copilot_signed_out_settings_preserves_them() {
+    let store = scratch();
+    write_copilot_config(&store, "alice");
+    let (alice, _) = snapshot_default(&store, Provider::Copilot, None).unwrap();
+    let path = store.home().join(".copilot/config.json");
+    fs::write(
+        &path,
+        r#"{"trustedFolders":["/example"],"copilotTokens":{},"authTokens":{}}"#,
+    )
+    .unwrap();
+    switch(&store, Provider::Copilot, &alice.id).unwrap();
+    let config = read(path);
+    assert_eq!(config["trustedFolders"], json!(["/example"]));
+    assert_eq!(config["lastLoggedInUser"]["login"], "alice");
+}
+
 fn two_providers_sharing_an_id() -> Store {
     let store = scratch();
     write_claude_login(&store, "u1", "a@example.com", "a1");
