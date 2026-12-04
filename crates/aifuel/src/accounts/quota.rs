@@ -27,6 +27,8 @@ static CACHE_GENERATION: AtomicU64 = AtomicU64::new(0);
 pub struct AccountView {
     pub provider: Provider,
     pub id: String,
+    #[serde(skip)]
+    pub(super) identity: String,
     pub label: String,
     pub active: bool,
     pub plan: Option<String>,
@@ -161,23 +163,17 @@ fn capture_inputs(store: &Store, only: Option<Provider>) -> Result<(Vec<QuotaInp
             spec.profile_layout(&store.profile_dir(account.provider, &account.id))
         };
         let claude = (account.provider == Provider::Claude).then(|| {
-            let credentials = claude_recovery_error.clone().map_or_else(
-                || {
-                    super::spec::recover_claude_write(&layout)
-                        .and_then(|()| spec.read_login(&layout))
-                        .and_then(|login| {
-                            if login.identity != account.identity {
-                                return Err(
-                                    "Claude credential identity changed while collecting quota"
-                                        .to_owned(),
-                                );
-                            }
-                            serde_json::from_slice(&login.credentials)
-                                .map_err(|error| format!("invalid Claude credential: {error}"))
-                        })
-                },
-                Err,
-            );
+            let credentials = super::spec::recover_claude_write(&layout)
+                .and_then(|()| spec.read_login(&layout))
+                .and_then(|login| {
+                    if login.identity != account.identity {
+                        return Err(
+                            "Claude credential identity changed while collecting quota".to_owned()
+                        );
+                    }
+                    serde_json::from_slice(&login.credentials)
+                        .map_err(|error| format!("invalid Claude credential: {error}"))
+                });
             let identity = matching_identity(&layout.identity, &account.identity);
             (credentials, identity)
         });
@@ -207,6 +203,7 @@ fn view(account: &Account, active: bool, usage: ProviderUsage) -> AccountView {
     AccountView {
         provider: account.provider,
         id: account.id.clone(),
+        identity: account.identity.clone(),
         label: account.label.clone(),
         active,
         plan: usage.plan,
@@ -262,6 +259,7 @@ pub fn tightest(windows: &[QuotaWindow]) -> Option<(f64, Option<f64>)> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Candidate {
     pub id: String,
+    pub(super) identity: String,
     pub headroom: f64,
     pub resets_at: Option<f64>,
 }
@@ -292,6 +290,7 @@ pub fn candidates(
             let (headroom, resets_at) = view.headroom()?;
             Some(Candidate {
                 id: view.id.clone(),
+                identity: view.identity.clone(),
                 headroom,
                 resets_at,
             })
@@ -406,6 +405,20 @@ mod tests {
     }
 
     #[test]
+    fn quota_view_does_not_serialize_internal_identity() {
+        let account = Account {
+            provider: Provider::Claude,
+            id: "visible".into(),
+            label: "visible".into(),
+            identity: "private-identity".into(),
+        };
+        let usage = ProviderUsage::error(ProviderKey::Claude, "offline");
+        let encoded = serde_json::to_string(&view(&account, false, usage)).unwrap();
+        assert!(!encoded.contains("private-identity"));
+        assert!(!encoded.contains("identity"));
+    }
+
+    #[test]
     fn cache_ignores_unrelated_settings_and_evicts_superseded_entries() {
         let _guard = TEST_CACHE_LOCK.lock().unwrap();
         let account = Account {
@@ -464,6 +477,14 @@ mod tests {
         });
         store.save(&index).unwrap();
         drop(lock);
+        let profile = store.profile_dir(Provider::Claude, "claude");
+        std::fs::create_dir_all(&profile).unwrap();
+        std::fs::write(
+            profile.join(".credentials.json"),
+            json!({"claudeAiOauth": {"accessToken": "fake"}}).to_string(),
+        )
+        .unwrap();
+        std::fs::write(profile.join(".claude.json"), json!({"oauthAccount": {"accountUuid": "claude", "emailAddress": "claude@example.com"}}).to_string()).unwrap();
         std::fs::write(
             home.join(".claude/.credentials.json.aifuel-pending"),
             b"not a journal",
@@ -477,7 +498,7 @@ mod tests {
         );
         assert!(inputs.iter().any(
             |(account, _, _, claude)| account.provider == Provider::Claude
-                && matches!(claude, Some((Err(_), _)))
+                && matches!(claude, Some((Ok(_), _)))
         ));
         let _ = std::fs::remove_dir_all(root);
     }

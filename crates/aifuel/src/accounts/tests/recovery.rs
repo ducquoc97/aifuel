@@ -21,6 +21,7 @@ fn interrupted_claude_switch_cannot_overwrite_target_on_retry() {
         b"interrupted",
     )
     .unwrap();
+    assert!(store.active_state(Provider::Claude).is_err());
     let error = switch(&store, Provider::Claude, &bob.id).err().unwrap();
     assert!(error.contains("cannot recover"));
     assert_eq!(fs::read(profile).unwrap(), original_profile);
@@ -372,7 +373,7 @@ fn run_allows_api_key_only_codex_but_rejects_ambiguous_or_malformed_defaults() {
             .unwrap();
         let session = Session::start(&store, selected, 90.0, Duration::from_secs(60)).unwrap();
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
-        session.finish();
+        session.finish().unwrap();
     }
     for contents in [
         "{not json",
@@ -386,4 +387,74 @@ fn run_allows_api_key_only_codex_but_rejects_ambiguous_or_malformed_defaults() {
         );
         assert_eq!(fs::read_to_string(&path).unwrap(), contents);
     }
+}
+
+#[test]
+fn quota_selected_switch_refuses_a_replaced_identity() {
+    let store = scratch();
+    write_claude_login(&store, "bob", "bob@example.com", "fake-bob");
+    let (bob, _) = snapshot_default(&store, Provider::Claude, Some("slot")).unwrap();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    {
+        let _lock = store.lock().unwrap();
+        store.remove(Provider::Claude, &bob.id).unwrap();
+    }
+    write_claude_login(&store, "carol", "carol@example.com", "fake-carol");
+    snapshot_default(&store, Provider::Claude, Some("slot")).unwrap();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    let path = store.home().join(".claude/.credentials.json");
+    let original = fs::read(&path).unwrap();
+    let error = super::super::switch::switch_checked(
+        &store,
+        Provider::Claude,
+        &bob.id,
+        Some(&bob.identity),
+    )
+    .err()
+    .unwrap();
+    assert!(error.contains("account changed"));
+    assert_eq!(fs::read(path).unwrap(), original);
+}
+
+#[test]
+fn run_retains_rotated_credentials_if_accounts_lock_is_busy() {
+    let store = scratch();
+    let source = store.home().join("bob-auth.json");
+    fs::write(
+        &source,
+        codex_auth("bob", "bob@example.com", "workspace", "fake-old"),
+    )
+    .unwrap();
+    let (account, _) = import_file(&store, Provider::Codex, &source, Some("bob")).unwrap();
+    let mut session = Session::start(&store, account, 90.0, Duration::from_millis(20)).unwrap();
+    let rotated = store.home().join("rotated.json");
+    fs::write(
+        &rotated,
+        codex_auth("bob", "bob@example.com", "workspace", "fake-rotated"),
+    )
+    .unwrap();
+    let held = store.lock().unwrap();
+    let command = vec![
+        "sh".to_owned(),
+        "-c".to_owned(),
+        format!(
+            "cp '{}' \"$CODEX_HOME/auth.json\"; sleep .1",
+            rotated.display()
+        ),
+    ];
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    assert!(rt.block_on(session.supervise(&command)).is_err());
+    let error = session.finish().unwrap_err();
+    assert!(error.contains("session data retained"));
+    let scratch = store.run_dir(Provider::Codex);
+    let saved: Value = read(scratch.join("auth.json"));
+    assert_eq!(saved["tokens"]["access_token"], "fake-rotated");
+    drop(held);
+    session.finish().unwrap();
+    assert!(!scratch.exists());
+    let profile = read(store.profile_dir(Provider::Codex, "bob").join("auth.json"));
+    assert_eq!(profile["tokens"]["access_token"], "fake-rotated");
 }

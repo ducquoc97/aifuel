@@ -65,8 +65,13 @@ pub fn command(args: &[String]) -> Result<u8, String> {
     };
     let mut session = Session::start(&store, current, threshold, request.interval)?;
     let result = runtime.block_on(session.supervise(&request.command));
-    session.finish();
-    result
+    let finish = session.finish();
+    match (result, finish) {
+        (Ok(code), Ok(())) => Ok(code),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(finish_error)) => Err(format!("{error}; {finish_error}")),
+    }
 }
 
 pub(super) fn parse(args: &[String]) -> Result<Request, String> {
@@ -140,17 +145,24 @@ pub(super) async fn choose(
         None => {
             let views = collect_views(store, Some(provider), false).await?;
             let best = pick_best(&candidates(&views, provider, false))
-                .map(|best| best.id.clone())
+                .map(|best| (best.id.clone(), best.identity.clone()))
                 .ok_or_else(|| {
                     format!(
                         "no non-default {} account with usable quota",
                         provider.as_str()
                     )
                 })?;
-            store.find(provider, &best)?
+            let account = store.find(provider, &best.0)?;
+            if account.identity != best.1 {
+                return Err("the selected account changed; select it again".to_owned());
+            }
+            account
         }
     };
     let _lock = store.lock()?;
+    if store.find(provider, &account.id)?.identity != account.identity {
+        return Err("the selected account changed; select it again".to_owned());
+    }
     ensure_not_default(store, &account)?;
     Ok(account)
 }
@@ -326,16 +338,16 @@ impl<'a> Session<'a> {
     /// Persist the harness's possibly refreshed tokens into the profile of
     /// the account they belong to, so a rotated refresh token is never lost.
     pub(super) fn sync_back(&self) -> Result<(), String> {
-        let Ok(login) = self.spec.read_login(&self.spec.profile_layout(&self.dir)) else {
-            return Ok(());
+        let login = self.spec.read_login(&self.spec.profile_layout(&self.dir))?;
+        let Some(_lock) = self.store.lock_within(Duration::ZERO)? else {
+            return Err(super::quota::QUOTA_BUSY.to_owned());
         };
-        let _lock = self.store.lock()?;
         let owner = self.store.load()?.accounts.into_iter().find(|account| {
             account.provider == self.current.provider && account.identity == login.identity
         });
         match owner {
             Some(account) => self.store.write_profile(&account, &login),
-            None => Ok(()),
+            None => Err("session account is no longer registered".to_owned()),
         }
     }
 
@@ -345,11 +357,15 @@ impl<'a> Session<'a> {
         let views = collect_views(self.store, Some(provider), false).await?;
         let mut others = candidates(&views, provider, false);
         others.retain(|candidate| candidate.id != self.current.id);
-        let Some(best) = pick_best(&others).map(|best| best.id.clone()) else {
+        let Some(best) = pick_best(&others).map(|best| (best.id.clone(), best.identity.clone()))
+        else {
             return Ok(false);
         };
         self.sync_back()?;
-        let target = self.store.find(provider, &best)?;
+        let target = self.store.find(provider, &best.0)?;
+        if target.identity != best.1 {
+            return Err("the selected account changed; select it again".to_owned());
+        }
         if !self.install_account(&target)? {
             return Ok(false);
         }
@@ -393,7 +409,11 @@ impl<'a> Session<'a> {
                     return Err(error);
                 }
             };
-            self.sync_back()?;
+            // The child has exited or was stopped; do not discard its rotated
+            // credentials if the accounts store cannot currently be updated.
+            if let Err(error) = self.sync_back() {
+                return Err(error);
+            }
             let code = match outcome {
                 Watch::Exited(0) => return Ok(0),
                 Watch::Exited(code) => {
@@ -475,7 +495,11 @@ impl<'a> Session<'a> {
                     return Ok(Watch::Exited(129));
                 }
                 _ = ticks.tick() => {
-                    self.sync_back()?;
+                    match self.sync_back() {
+                        Ok(()) => {},
+                        Err(error) if error == super::quota::QUOTA_BUSY => continue,
+                        Err(error) => return Err(error),
+                    }
                     cooldown = cooldown.saturating_sub(1);
                     let Some(left) = self.headroom().await else { continue };
                     if self.spec.live_reload {
@@ -496,12 +520,19 @@ impl<'a> Session<'a> {
         }
     }
 
-    pub(super) fn finish(&self) {
-        let _ = self.sync_back();
-        let _ = std::fs::remove_dir_all(&self.dir);
+    pub(super) fn finish(&self) -> Result<(), String> {
+        self.sync_back().map_err(|error| {
+            format!(
+                "could not save session credentials: {error}; session data retained at {}",
+                self.dir.display()
+            )
+        })?;
+        std::fs::remove_dir_all(&self.dir)
+            .map_err(|error| format!("could not remove {}: {error}", self.dir.display()))?;
         for note in &self.notes {
             eprintln!("aifuel: {note}");
         }
+        Ok(())
     }
 }
 

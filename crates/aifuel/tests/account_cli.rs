@@ -137,12 +137,12 @@ fn a_failed_save_aborts_the_switch_and_leaves_the_login_untouched() {
     sign_in(home, "ua", "ann@example.com");
     let credentials = home.join(".claude/.credentials.json");
     let original = fs::read(&credentials).unwrap();
-    // A file where ann's profile directory must go makes the save fail.
-    fs::write(
-        support::ai_fuel_config_dir(home).join("accounts/claude/ann"),
-        "",
-    )
-    .unwrap();
+    // A directory in place of the dismissal file makes the save fail.
+    let dismissed = support::ai_fuel_config_dir(home).join("accounts/dismissed.json");
+    if dismissed.is_file() {
+        fs::remove_file(&dismissed).unwrap();
+    }
+    fs::create_dir(&dismissed).unwrap();
 
     let output = run(home, &["account", "switch", "bob"]);
     assert!(!output.status.success());

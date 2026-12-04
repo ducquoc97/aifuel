@@ -270,6 +270,11 @@ impl Store {
 
     pub fn active_state(&self, provider: Provider) -> Result<Active, String> {
         let spec = provider.spec();
+        if provider == Provider::Claude
+            && super::spec::claude_write_pending(&spec.default_layout(&self.home))?
+        {
+            return Err("an interrupted Claude account write requires recovery; retry after the current account operation finishes".to_owned());
+        }
         let Ok(login) = spec.read_login(&spec.default_layout(&self.home)) else {
             return Ok(Active::SignedOut);
         };

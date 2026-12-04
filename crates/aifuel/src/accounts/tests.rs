@@ -181,7 +181,7 @@ fn run_sets_profile_env_links_shared_items_and_refuses_the_active_account() {
         auth.is_file(),
         "the run's own login must not point at the default"
     );
-    session.finish();
+    session.finish().unwrap();
     assert!(!scratch_dir.exists());
     assert!(store.home().join(".codex/sessions").is_dir());
 }
@@ -200,6 +200,7 @@ fn view(id: &str, active: bool, ok: bool, windows: Vec<QuotaWindow>) -> AccountV
     AccountView {
         provider: Provider::Claude,
         id: id.to_owned(),
+        identity: id.to_owned(),
         label: id.to_owned(),
         active,
         plan: None,
@@ -214,6 +215,7 @@ fn best_account_has_most_headroom_on_its_tightest_window_then_soonest_reset() {
     let pick = |candidates: &[Candidate]| pick_best(candidates).map(|c| c.id.clone());
     let candidate = |id: &str, headroom, resets_at| Candidate {
         id: id.to_owned(),
+        identity: id.to_owned(),
         headroom,
         resets_at,
     };
@@ -372,7 +374,7 @@ fn supervised_run_syncs_rotated_tokens_back_to_the_owning_profile() {
 
     let profile = read(store.profile_dir(Provider::Codex, "q").join("auth.json"));
     assert_eq!(profile["tokens"]["access_token"], "q2");
-    session.finish();
+    session.finish().unwrap();
 }
 
 #[test]

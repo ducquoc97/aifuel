@@ -348,24 +348,25 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
         "switch [PROVIDER] ID|--best\nexample: aifuel account switch mxm",
     )?;
     let store = Store::from_environment()?;
-    let (provider, id) = match rest[0].as_str() {
+    let (provider, id, identity) = match rest[0].as_str() {
         "--best" => {
             let provider = match provider {
                 Some(provider) => provider,
                 None => sole_provider(&store)?,
             };
-            (provider, auto::best_other(&store, provider)?)
+            let (id, identity) = auto::best_other(&store, provider)?;
+            (provider, id, identity)
         }
         flag if flag.starts_with('-') => {
             return Err("account switch requires an account id or --best".to_owned());
         }
         id => {
             let account = store.resolve(provider, id)?;
-            (account.provider, account.id)
+            (account.provider, account.id, account.identity)
         }
     };
     let before = store.active_state(provider)?;
-    let report = switch::switch(&store, provider, &id)?;
+    let report = switch::switch_checked(&store, provider, &id, Some(&identity))?;
     if let Some(saved) = &report.saved {
         println!(
             "Saved the current login as {} ({}) before switching",

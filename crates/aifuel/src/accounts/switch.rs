@@ -20,8 +20,20 @@ pub struct SwitchReport {
 /// harness may have refreshed (rotated) its tokens while it was the default;
 /// the profile must hold the latest grant or the account would be locked out.
 pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
+    switch_checked(store, provider, id, None)
+}
+
+pub(super) fn switch_checked(
+    store: &Store,
+    provider: Provider,
+    id: &str,
+    expected_identity: Option<&str>,
+) -> Result<SwitchReport, String> {
     let _lock = store.lock()?;
     let target = store.find(provider, id)?;
+    if expected_identity.is_some_and(|identity| identity != target.identity) {
+        return Err("the selected account changed; select it again".to_owned());
+    }
     let spec = provider.spec();
     let layout = spec.default_layout(store.home());
     if provider == Provider::Claude {
