@@ -365,7 +365,6 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
             (account.provider, account.id, account.identity)
         }
     };
-    let before = store.active_state(provider)?;
     let report = switch::switch_checked(&store, provider, &id, Some(&identity))?;
     if let Some(saved) = &report.saved {
         println!(
@@ -383,7 +382,7 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
         println!(
             "Switched the default {} login: {} -> {} ({})",
             provider.as_str(),
-            describe_active(provider, &before),
+            describe_active(provider, &report.before),
             report.target.id,
             report.target.label
         );

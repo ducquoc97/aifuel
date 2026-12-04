@@ -332,10 +332,20 @@ fn run_stops_child_when_watch_fails() {
         .join("config/aifuel/accounts.json");
     fs::write(index, b"invalid json").unwrap();
     let pidfile = store.home().join("child.pid");
+    let rotated = store.home().join("rotated-watch.json");
+    fs::write(
+        &rotated,
+        codex_auth("bob", "bob@example.com", "workspace", "fake-rotated"),
+    )
+    .unwrap();
     let command = vec![
         "sh".to_owned(),
         "-c".to_owned(),
-        format!("echo $$ > '{}'; exec sleep 30", pidfile.display()),
+        format!(
+            "echo $$ > '{}'; cp '{}' \"$CODEX_HOME/auth.json\"; exec sleep 30",
+            pidfile.display(),
+            rotated.display()
+        ),
     ];
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -457,4 +467,38 @@ fn run_retains_rotated_credentials_if_accounts_lock_is_busy() {
     assert!(!scratch.exists());
     let profile = read(store.profile_dir(Provider::Codex, "bob").join("auth.json"));
     assert_eq!(profile["tokens"]["access_token"], "fake-rotated");
+}
+
+#[test]
+fn run_does_not_overwrite_newer_profile_and_retains_conflicting_scratch() {
+    let store = scratch();
+    let source = store.home().join("bob-auth.json");
+    fs::write(
+        &source,
+        codex_auth("bob", "bob@example.com", "workspace", "fake-old"),
+    )
+    .unwrap();
+    let (account, _) = import_file(&store, Provider::Codex, &source, Some("bob")).unwrap();
+    let session = Session::start(&store, account, 90.0, Duration::from_secs(60)).unwrap();
+    let profile = store.profile_dir(Provider::Codex, "bob").join("auth.json");
+    let scratch = store.run_dir(Provider::Codex).join("auth.json");
+    fs::write(
+        &profile,
+        codex_auth("bob", "bob@example.com", "workspace", "fake-new-profile"),
+    )
+    .unwrap();
+    session.sync_back().unwrap();
+    assert_eq!(
+        read(profile.clone())["tokens"]["access_token"],
+        "fake-new-profile"
+    );
+    fs::write(
+        &scratch,
+        codex_auth("bob", "bob@example.com", "workspace", "fake-new-scratch"),
+    )
+    .unwrap();
+    let error = session.finish().unwrap_err();
+    assert!(error.contains("session data retained"));
+    assert_eq!(read(profile)["tokens"]["access_token"], "fake-new-profile");
+    assert_eq!(read(scratch)["tokens"]["access_token"], "fake-new-scratch");
 }

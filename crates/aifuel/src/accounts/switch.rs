@@ -2,11 +2,12 @@
 
 use super::fsutil::write_private;
 use super::spec::Provider;
-use super::store::{Account, Store};
+use super::store::{Account, Active, Store};
 use std::fs;
 
 pub struct SwitchReport {
     pub target: Account,
+    pub before: Active,
     /// The registered account that was active before, if any.
     pub previous: Option<Account>,
     pub already_active: bool,
@@ -43,6 +44,13 @@ pub(super) fn switch_checked(
         )?;
     }
     let target_login = store.read_profile(&target)?;
+    if target_login.identity != target.identity {
+        return Err(
+            "the selected account's profile does not match its identity; nothing was changed"
+                .to_owned(),
+        );
+    }
+    let before = store.active_state(provider)?;
 
     let mut previous = None;
     let mut saved = None;
@@ -91,6 +99,7 @@ pub(super) fn switch_checked(
             if account.id == target.id {
                 return Ok(SwitchReport {
                     target,
+                    before,
                     previous,
                     already_active: true,
                     saved,
@@ -112,6 +121,7 @@ pub(super) fn switch_checked(
     spec.write_login(&layout, &target_login)?;
     Ok(SwitchReport {
         target,
+        before,
         previous,
         already_active: false,
         saved,

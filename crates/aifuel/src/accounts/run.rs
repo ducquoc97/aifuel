@@ -16,6 +16,7 @@ use super::quota::{candidates, collect_usage, collect_views, monitoring, pick_be
 use super::spec::{Provider, Spec};
 use super::store::{Account, Store};
 use aifuel_providers::ProviderMonitoring;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -243,6 +244,7 @@ pub(super) struct Session<'a> {
     threshold: f64,
     interval: Duration,
     notes: Vec<String>,
+    last_synced: RefCell<Option<super::spec::Login>>,
 }
 
 impl<'a> Session<'a> {
@@ -275,6 +277,7 @@ impl<'a> Session<'a> {
                 threshold,
                 interval,
                 notes: Vec::new(),
+                last_synced: RefCell::new(None),
             };
             // Carry over the harness's own state next to the credentials
             // (Claude's trust and onboarding choices live in `.claude.json`).
@@ -332,6 +335,7 @@ impl<'a> Session<'a> {
         }
         self.spec
             .write_login(&self.spec.profile_layout(&self.dir), &login)?;
+        *self.last_synced.borrow_mut() = Some(login);
         Ok(true)
     }
 
@@ -339,6 +343,14 @@ impl<'a> Session<'a> {
     /// the account they belong to, so a rotated refresh token is never lost.
     pub(super) fn sync_back(&self) -> Result<(), String> {
         let login = self.spec.read_login(&self.spec.profile_layout(&self.dir))?;
+        let previous = self
+            .last_synced
+            .borrow()
+            .clone()
+            .ok_or("session has no synced login")?;
+        if same_login(&login, &previous) {
+            return Ok(());
+        }
         let Some(_lock) = self.store.lock_within(Duration::ZERO)? else {
             return Err(super::quota::QUOTA_BUSY.to_owned());
         };
@@ -346,7 +358,24 @@ impl<'a> Session<'a> {
             account.provider == self.current.provider && account.identity == login.identity
         });
         match owner {
-            Some(account) => self.store.write_profile(&account, &login),
+            Some(account) => {
+                if account.provider == Provider::Claude {
+                    super::spec::recover_claude_write(
+                        &self
+                            .spec
+                            .profile_layout(&self.store.profile_dir(account.provider, &account.id)),
+                    )?;
+                }
+                let current = self.store.read_profile(&account)?;
+                if !same_login(&current, &previous) && !same_login(&current, &login) {
+                    return Err("session and saved account credentials both changed; session data needs manual recovery".to_owned());
+                }
+                if !same_login(&current, &login) {
+                    self.store.write_profile(&account, &login)?;
+                }
+                *self.last_synced.borrow_mut() = Some(login);
+                Ok(())
+            }
             None => Err("session account is no longer registered".to_owned()),
         }
     }
@@ -534,6 +563,10 @@ impl<'a> Session<'a> {
         }
         Ok(())
     }
+}
+
+fn same_login(a: &super::spec::Login, b: &super::spec::Login) -> bool {
+    a.identity == b.identity && a.credentials == b.credentials && a.oauth_account == b.oauth_account
 }
 
 /// SIGTERM the whole process tree first so the harness can restore the
