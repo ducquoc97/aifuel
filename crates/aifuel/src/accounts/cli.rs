@@ -6,8 +6,17 @@ use super::store::{Active, AddOutcome, Store};
 use super::{auto, ops, run, switch};
 use aifuel_core::QuotaWindow;
 
-const COMMANDS: [&str; 9] = [
-    "list", "current", "add", "import", "switch", "rename", "remove", "run", "auto",
+const COMMANDS: [&str; 10] = [
+    "list",
+    "current",
+    "add",
+    "import",
+    "switch",
+    "rename",
+    "remove",
+    "run",
+    "auto",
+    "codex-daemon",
 ];
 
 pub fn run(args: &[String]) -> Result<u8, String> {
@@ -41,6 +50,8 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         "remove" => remove(rest),
         "run" => run::command(rest),
         "auto" => auto::command(rest),
+        #[cfg(target_os = "linux")]
+        "codex-daemon" => super::codex_daemon::command(rest),
         unknown => {
             let hint = super::resolve::closest(unknown, COMMANDS)
                 .map_or(String::new(), |near| format!("; did you mean {near:?}?"));
@@ -76,6 +87,12 @@ up on its next request; Codex and Copilot need a restart (codex resume --last,
 copilot --continue).
 run keeps the default login untouched and, when the session hits its quota,
 moves to the best other account and resumes the same conversation.
+On Linux, `aifuel account codex-daemon` supports managed Codex sessions.
+Set AIFUEL_CODEX_BIN to the native
+Codex 0.174 executable, run codex-daemon login for each account, start
+codex-daemon serve, then launch sessions with codex-daemon run. Saved
+conversations reconnect after a switch; an empty unsaved conversation may
+need to be reopened. Background terminals and MCP server state do not survive.
 
 Examples:
   aifuel account list                  show accounts and quota
@@ -363,7 +380,13 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
             report.target.label
         );
     }
-    print_resume_hint(provider);
+    if report.managed_pending {
+        println!("Managed Codex switch is pending; check `aifuel account codex-daemon status`.");
+    } else if report.managed_followed {
+        println!("Managed Codex server is ready for {id}; connected sessions can reconnect.");
+    } else {
+        print_resume_hint(provider);
+    }
     Ok(0)
 }
 
@@ -390,9 +413,23 @@ fn remove(args: &[String]) -> Result<u8, String> {
         "remove [PROVIDER] ID\nexample: aifuel account remove mxm",
     )?;
     let store = Store::from_environment()?;
-    let _lock = store.lock()?;
     let target = store.resolve(provider, &rest[0])?;
+    #[cfg(target_os = "linux")]
+    let _gate = if target.provider == Provider::Codex {
+        Some(super::codex_daemon::switch_lock(&store)?)
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    if target.provider == Provider::Codex {
+        super::codex_daemon::preflight_remove(&store, &target.id)?;
+    }
+    let _lock = store.lock()?;
     let account = store.remove(target.provider, &target.id)?;
+    #[cfg(target_os = "linux")]
+    if account.provider == Provider::Codex {
+        super::codex_daemon::remove_login(&store, &account)?;
+    }
     println!(
         "Removed {} account {} ({}).",
         account.provider.as_str(),
@@ -409,6 +446,8 @@ fn rename(args: &[String]) -> Result<u8, String> {
         "rename [PROVIDER] OLD NEW\nexample: aifuel account rename quoc work",
     )?;
     let store = Store::from_environment()?;
+    #[cfg(target_os = "linux")]
+    let _gate = super::codex_daemon::switch_lock(&store)?;
     let _lock = store.lock()?;
     let account = store.rename(provider, &rest[0], &rest[1])?;
     println!(

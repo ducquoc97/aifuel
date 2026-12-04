@@ -138,7 +138,15 @@ fn tick(
                 provider.as_str(),
                 report.target.label
             );
-            print_resume_hint(provider);
+            if report.managed_pending {
+                println!(
+                    "Managed Codex switch is pending; check `aifuel account codex-daemon status`."
+                );
+            } else if report.managed_followed {
+                println!("Managed Codex sessions can reconnect to the new account.");
+            } else {
+                print_resume_hint(provider);
+            }
         }
     }
     Ok(())

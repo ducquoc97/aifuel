@@ -12,6 +12,8 @@ pub struct SwitchReport {
     pub already_active: bool,
     /// The default login was not a saved profile, so it was saved first.
     pub saved: Option<Account>,
+    pub managed_followed: bool,
+    pub managed_pending: bool,
 }
 
 /// Make `id` the provider's default login.
@@ -20,6 +22,60 @@ pub struct SwitchReport {
 /// harness may have refreshed (rotated) its tokens while it was the default;
 /// the profile must hold the latest grant or the account would be locked out.
 pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
+    #[cfg(target_os = "linux")]
+    let _gate = if provider == Provider::Codex {
+        Some(super::codex_daemon::switch_lock(store)?)
+    } else {
+        None
+    };
+    let account = store.find(provider, id)?;
+    let id = account.id.as_str();
+    #[cfg(target_os = "linux")]
+    if provider == Provider::Codex {
+        super::codex_daemon::preflight(store, id)?;
+    }
+    let mut report = match switch_locked(store, provider, id) {
+        Ok(report) => report,
+        Err(error) => {
+            #[cfg(target_os = "linux")]
+            if provider == Provider::Codex {
+                super::codex_daemon::cancel_switch(store);
+            }
+            return Err(error);
+        }
+    };
+    #[cfg(target_os = "linux")]
+    if provider == Provider::Codex {
+        match super::codex_daemon::follow_switch(store, id) {
+            Ok(super::codex_daemon::Follow::Absent) => {}
+            Ok(super::codex_daemon::Follow::Complete) => report.managed_followed = true,
+            Ok(super::codex_daemon::Follow::Pending) => report.managed_pending = true,
+            Err(error) => {
+                if error.starts_with("managed Codex switch failed: ERROR")
+                    && !error.contains("UNCERTAIN:")
+                {
+                    if let Some(previous) = &report.previous {
+                        return match switch_locked(store, provider, &previous.id) {
+                            Ok(_) => Err(format!(
+                                "{error}; default account restored to {}",
+                                previous.id
+                            )),
+                            Err(restore) => Err(format!(
+                                "{error}; could not restore the default account: {restore}"
+                            )),
+                        };
+                    }
+                }
+                return Err(format!(
+                    "default account changed, but {error}; inspect the managed daemon before retrying"
+                ));
+            }
+        }
+    }
+    Ok(report)
+}
+
+fn switch_locked(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
     let _lock = store.lock()?;
     let target = store.find(provider, id)?;
     let target_login = store.read_profile(&target)?;
@@ -52,6 +108,8 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
                     previous,
                     already_active: true,
                     saved,
+                    managed_followed: false,
+                    managed_pending: false,
                 });
             }
         }
@@ -73,5 +131,7 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
         previous,
         already_active: false,
         saved,
+        managed_followed: false,
+        managed_pending: false,
     })
 }

@@ -50,9 +50,11 @@ Permission requests are never auto-approved. A run that asks for one prints the 
 `aifuel account` manages several Claude Code, Codex, and GitHub Copilot logins, each with its own quota and reset time.
 
 - `account list|add|import|remove`. `import claude FILE` names a loose credential snapshot through the OAuth profile.
-- `account switch PROVIDER ID|--best` makes another account the default login. A running Claude session picks it up on its next request. Codex and Copilot need a restart, then `codex resume --last` continues the conversation.
+- `account switch PROVIDER ID|--best` makes another account the default login. Running Codex and Copilot sessions normally need a restart to pick up the new login. Claude session reload behavior depends on the running version.
 - `account run ID|--auto -- CMD...` runs one harness under a chosen account (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `COPILOT_HOME`) without touching the default login. When that account runs out, Codex is restarted on the best other account with `resume <its own session>` and your options. Several runs at once stay separate.
 - `account auto` switches the default login to the best account when the active one nears its limit.
+
+On Linux, you can launch Codex through a managed app-server so a saved conversation reconnects after an account switch. Set `AIFUEL_CODEX_BIN` to the native Codex executable, then run `aifuel account codex-daemon login ID` for each account. Start the server with `aifuel account codex-daemon serve`, and open each managed session with `aifuel account codex-daemon run`. The dedicated logins require separate authentication. Existing Codex sessions do not attach to the managed server automatically. Background terminals and MCP server state do not survive an app-server restart. If you submit a prompt during a switch, Codex keeps it in the input. Press Enter again when the switch finishes.
 
 ## API-key and session credentials
 

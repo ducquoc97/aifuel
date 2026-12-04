@@ -5,6 +5,8 @@
 pub mod api;
 mod auto;
 pub mod cli;
+#[cfg(target_os = "linux")]
+mod codex_daemon;
 mod copilot;
 mod fsutil;
 mod ops;

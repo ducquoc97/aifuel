@@ -16,12 +16,15 @@ aifuel-mcp = { path = "../aifuel-mcp", version = "0.1" }
 aifuel-providers = { path = "../aifuel-providers", version = "0.1" }
 aifuel-runtime = { path = "../aifuel-runtime", version = "0.1" }
 base64 = "0.22"
+fs4 = "1.1"
+nix = { version = "0.29", features = ["socket"] }
 chrono.workspace = true
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tiny_http.workspace = true
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 tokio.workspace = true
 
 [dev-dependencies]
