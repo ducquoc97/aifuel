@@ -5,7 +5,7 @@
 
 use super::fsutil::write_private;
 use super::spec::{Layout, Login};
-use aifuel_providers::{copilot_active_token_key, parse_copilot_config};
+use aifuel_providers::parse_copilot_config;
 use serde_json::{Map, Value, json};
 
 const TOKEN_MAPS: [&str; 2] = ["copilotTokens", "authTokens"];
@@ -16,8 +16,39 @@ pub fn read_login(layout: &Layout) -> Result<Login, String> {
         .map_err(|error| format!("could not read {}: {error}", path.display()))?;
     let config = parse_copilot_config(&raw)
         .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
-    let key = copilot_active_token_key(&config)
+    let tokens = config
+        .get("copilotTokens")
+        .and_then(Value::as_object)
         .ok_or_else(|| format!("{} has no signed-in Copilot user", path.display()))?;
+    let valid: Vec<_> = tokens
+        .iter()
+        .filter(|(key, value)| {
+            key.rsplit_once(':')
+                .is_some_and(|(host, login)| !host.trim().is_empty() && !login.trim().is_empty())
+                && value.as_str().is_some_and(|token| !token.trim().is_empty())
+        })
+        .map(|(key, _)| key.as_str())
+        .collect();
+    let key = match config.get("lastLoggedInUser") {
+        Some(user) if !user.is_null() => {
+            let host = user.get("host").and_then(Value::as_str).unwrap_or("");
+            let login = user.get("login").and_then(Value::as_str).unwrap_or("");
+            format!("{host}:{login}")
+        }
+        _ if valid.len() == 1 => valid[0].to_owned(),
+        _ => {
+            return Err(format!(
+                "{} has no unambiguous Copilot user",
+                path.display()
+            ));
+        }
+    };
+    if !valid.contains(&key.as_str()) {
+        return Err(format!(
+            "{} has no valid token for the active Copilot user",
+            path.display()
+        ));
+    }
     login_from_config(&config, &key, path)
 }
 

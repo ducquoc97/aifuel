@@ -66,12 +66,7 @@ fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>,
     };
     let spec = provider.spec();
     let layout = spec.default_layout(store.home());
-    let mut login = spec.read_login(&layout)?;
-    if provider == Provider::Copilot {
-        if let Some(active) = active_copilot_login(&layout) {
-            login = active;
-        }
-    }
+    let login = spec.read_login(&layout)?;
     if !has_active_credential(provider, &layout, &login) {
         return Ok(None);
     }
@@ -91,35 +86,7 @@ fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>,
     Ok((outcome == AddOutcome::Added).then_some(account))
 }
 
-fn active_copilot_login(layout: &Layout) -> Option<super::spec::Login> {
-    let raw = std::fs::read_to_string(&layout.credentials).ok()?;
-    let config = aifuel_providers::parse_copilot_config(&raw).ok()?;
-    let tokens = config.get("copilotTokens")?.as_object()?;
-    let valid: Vec<_> = tokens
-        .iter()
-        .filter(|(key, value)| {
-            key.rsplit_once(':')
-                .is_some_and(|(host, name)| !host.trim().is_empty() && !name.trim().is_empty())
-                && value.as_str().is_some_and(|token| !token.trim().is_empty())
-        })
-        .map(|(key, _)| key.as_str())
-        .collect();
-    let key = match config.get("lastLoggedInUser") {
-        Some(user) if !user.is_null() => format!(
-            "{}:{}",
-            user.get("host")?.as_str()?,
-            user.get("login")?.as_str()?
-        ),
-        _ if valid.len() == 1 => valid[0].to_owned(),
-        _ => return None,
-    };
-    if !valid.contains(&key.as_str()) {
-        return None;
-    }
-    super::copilot::login_from_config(&config, &key, &layout.credentials).ok()
-}
-
-fn has_active_credential(provider: Provider, layout: &Layout, login: &super::spec::Login) -> bool {
+fn has_active_credential(provider: Provider, _layout: &Layout, login: &super::spec::Login) -> bool {
     let nonempty = |value: Option<&serde_json::Value>| {
         value
             .and_then(serde_json::Value::as_str)
@@ -131,53 +98,19 @@ fn has_active_credential(provider: Provider, layout: &Layout, login: &super::spe
                 return false;
             };
             match provider {
-                Provider::Claude => nonempty(value.pointer("/claudeAiOauth/accessToken")),
+                Provider::Claude => {
+                    let token_identity = value
+                        .pointer("/claudeAiOauth/accountUuid")
+                        .and_then(serde_json::Value::as_str)
+                        .filter(|id| !id.trim().is_empty());
+                    nonempty(value.pointer("/claudeAiOauth/accessToken"))
+                        && token_identity.is_none_or(|id| id == login.identity)
+                }
                 Provider::Codex => nonempty(value.pointer("/tokens/access_token")),
                 Provider::Copilot => unreachable!(),
             }
         }
-        Provider::Copilot => {
-            let Ok(raw) = std::fs::read_to_string(&layout.credentials) else {
-                return false;
-            };
-            let Ok(config) = aifuel_providers::parse_copilot_config(&raw) else {
-                return false;
-            };
-            let Some(tokens) = config
-                .get("copilotTokens")
-                .and_then(serde_json::Value::as_object)
-            else {
-                return false;
-            };
-            let valid: Vec<_> = tokens
-                .iter()
-                .filter(|(key, value)| {
-                    key.rsplit_once(':').is_some_and(|(host, name)| {
-                        !host.trim().is_empty() && !name.trim().is_empty()
-                    }) && nonempty(Some(value))
-                })
-                .map(|(key, _)| key.as_str())
-                .collect();
-            let active = match config.get("lastLoggedInUser") {
-                Some(user) if !user.is_null() => {
-                    let host = user
-                        .get("host")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("");
-                    let name = user
-                        .get("login")
-                        .and_then(serde_json::Value::as_str)
-                        .unwrap_or("");
-                    if host.trim().is_empty() || name.trim().is_empty() {
-                        return false;
-                    }
-                    format!("{host}:{name}")
-                }
-                _ if valid.len() == 1 => valid[0].to_owned(),
-                _ => return false,
-            };
-            valid.contains(&active.as_str()) && login.identity == active
-        }
+        Provider::Copilot => true,
     }
 }
 

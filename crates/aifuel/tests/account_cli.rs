@@ -447,12 +447,34 @@ fn autosave_does_not_save_a_different_copilot_user() {
     }
     fs::write(
         &path,
-        r#"{"copilotTokens":{"https://github.com:alice":"token"}}"#,
+        r#"{"copilotTokens":{"https://github.com:aaa":"","https://github.com:alice":"token"}}"#,
     )
     .unwrap();
-    aifuel(home, &["account", "current", "copilot"]);
+    let output = aifuel(home, &["account", "current", "copilot"]);
+    assert!(
+        output.contains("alice") && !output.contains("not saved"),
+        "{output}"
+    );
     assert!(
         support::ai_fuel_config_dir(home)
+            .join("accounts.json")
+            .exists()
+    );
+}
+
+#[test]
+fn autosave_does_not_mix_claude_identities() {
+    let directory = TestDirectory::new("account-identity-mismatch");
+    let home = directory.path();
+    sign_in(home, "ann", "ann@example.com");
+    fs::write(
+        home.join(".claude/.credentials.json"),
+        r#"{"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake"}}"#,
+    )
+    .unwrap();
+    aifuel(home, &["account", "current", "claude"]);
+    assert!(
+        !support::ai_fuel_config_dir(home)
             .join("accounts.json")
             .exists()
     );
