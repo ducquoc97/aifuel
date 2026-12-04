@@ -572,7 +572,15 @@ fn rename(args: &[String]) -> Result<u8, String> {
     )?;
     let store = Store::from_environment()?;
     #[cfg(target_os = "linux")]
-    let _gate = super::codex_daemon::switch_lock(&store)?;
+    let _gate = if provider.is_none_or(|provider| provider == Provider::Codex) {
+        Some(super::codex_daemon::switch_lock(&store)?)
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    if _gate.is_some() {
+        super::codex_daemon::preflight_rename(&store)?;
+    }
     let _lock = store.lock()?;
     let account = store.rename(provider, &rest[0], &rest[1])?;
     println!(

@@ -148,3 +148,76 @@ pub(super) fn ensure_daemon_absent(store: &Store) -> Result<(), String> {
     }
     ensure_no_orphan(store)
 }
+
+pub(super) fn server_is_ready(store: &Store, child: &mut Child) -> Result<bool, String> {
+    if child
+        .try_wait()
+        .map_err(|e| format!("could not inspect Codex server: {e}"))?
+        .is_some()
+    {
+        return Ok(false);
+    }
+    let Ok(stream) = UnixStream::connect(backend(store)) else {
+        return Ok(false);
+    };
+    let peer = nix::sys::socket::getsockopt(&stream, nix::sys::socket::sockopt::PeerCredentials)
+        .map_err(|e| format!("cannot identify app-server: {e}"))?;
+    Ok(super::super::fsutil::process_tree(child.id()).contains(&(peer.pid() as u32)))
+}
+
+pub(super) fn try_switch_lock(store: &Store) -> Result<Option<std::fs::File>, String> {
+    let file = std::fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(root(store).join("switch.lock"))
+        .map_err(|e| e.to_string())?;
+    match fs4::FileExt::try_lock(&file) {
+        Ok(()) => Ok(Some(file)),
+        Err(fs4::TryLockError::WouldBlock) => Ok(None),
+        Err(error) => Err(format!("could not inspect Codex switch owner: {error}")),
+    }
+}
+
+pub(super) fn rollback_failed_switch(
+    store: &Store,
+    failed_id: &str,
+    previous_home: &Path,
+) -> Result<(), String> {
+    let failed = store.find(Provider::Codex, failed_id)?;
+    let previous = store
+        .load()?
+        .accounts
+        .into_iter()
+        .find(|account| {
+            account.provider == Provider::Codex
+                && account_home(store, &account.identity) == previous_home
+        })
+        .ok_or("previous managed Codex account is no longer registered")?;
+    match store.active(Provider::Codex)? {
+        Some(active) if active.identity == previous.identity => Ok(()),
+        Some(active) if active.identity == failed.identity => {
+            super::super::switch::rollback_codex_locked(
+                store,
+                &failed.identity,
+                &previous.id,
+                &previous.identity,
+            )
+        }
+        _ => Err("default Codex account changed during recovery".into()),
+    }
+}
+
+pub(crate) fn preflight_rename(store: &Store) -> Result<(), String> {
+    send(store, "RENAME-CHECK")?;
+    Ok(())
+}
+
+pub(crate) fn preflight_remove(store: &Store, id: &str) -> Result<(), String> {
+    send(store, &format!("REMOVE-CHECK {id}"))?;
+    Ok(())
+}
+
+pub(crate) fn preflight(store: &Store, id: &str) -> Result<bool, String> {
+    send(store, &format!("CHECK {id}"))
+}

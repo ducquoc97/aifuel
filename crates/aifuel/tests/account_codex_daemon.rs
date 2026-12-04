@@ -74,6 +74,14 @@ if args[-1:] == ['login']:
   json.dump({'tokens':{'account_id':account,'access_token':'fresh-'+account,'refresh_token':'fresh-refresh-'+account}}, f)
  sys.exit(0)
 if args[:1] == ['app-server']:
+ if os.path.exists(os.path.join(os.environ['HOME'], 'hang-a-start')) and __import__('json').load(open(os.path.join(os.environ['CODEX_HOME'],'auth.json')))['tokens']['account_id'] == 'a':
+  import ctypes, time
+  ctypes.CDLL(None).prctl(1, 9)
+  open(os.path.join(os.environ['HOME'], 'hung-target-pid'), 'w').write(str(os.getpid()))
+  while True: time.sleep(1)
+ if os.path.exists(os.path.join(os.environ['HOME'], 'fail-all-restarts')): sys.exit(9)
+ if os.path.exists(os.path.join(os.environ['HOME'], 'fail-b-slow')) and __import__('json').load(open(os.path.join(os.environ['CODEX_HOME'],'auth.json')))['tokens']['account_id'] == 'b':
+  __import__('time').sleep(1.5); sys.exit(9)
  path = args[-1].removeprefix('unix://')
  try: os.unlink(path)
  except FileNotFoundError: pass
@@ -107,6 +115,12 @@ if args[:1] == ['app-server']:
      message = __import__('json').loads(payload)
      if 'id' not in message: continue
      method = message['method']
+     if method == 'thread/loaded/list' and os.path.exists(os.path.join(os.environ['HOME'], 'stall-inspection')):
+      open(os.path.join(os.environ['HOME'], 'stall-entered'), 'w').close()
+      notification = b'{"method":"thread/updated","params":{}}'
+      while True:
+       c.sendall(bytes([0x81,len(notification)]) + notification)
+       __import__('time').sleep(0.05)
      result = {}
      if method == 'thread/loaded/list': result = {'data': (['title-thread', 'blank-thread'] if os.path.exists(os.path.join(os.environ['HOME'], 'title-state')) else ['blank-thread']), 'nextCursor': None}
      if method == 'thread/read' and message['params']['threadId'] == 'title-thread':
@@ -258,6 +272,87 @@ sys.exit(2)
     }
     fs::remove_file(home.join("delay-drain")).unwrap();
     ok(home, &["account", "switch", "codex", "a"]);
+    fs::write(home.join("fail-all-restarts"), "").unwrap();
+    let failed = cmd(home, &["account", "switch", "codex", "b"])
+        .output()
+        .unwrap();
+    assert!(
+        !failed.status.success(),
+        "failed startup must not report success"
+    );
+    thread::sleep(Duration::from_millis(1400));
+    assert!(
+        server.0.try_wait().unwrap().is_none(),
+        "daemon exited with no backend"
+    );
+    assert!(ok(home, &["account", "codex-daemon", "status"]).contains("recovery-pending"));
+    for id in ["a", "b"] {
+        let removed = cmd(home, &["account", "remove", "codex", id])
+            .output()
+            .unwrap();
+        assert!(
+            !removed.status.success(),
+            "remove during recovery unexpectedly succeeded"
+        );
+    }
+    let run = cmd(home, &["account", "codex-daemon", "run"])
+        .output()
+        .unwrap();
+    assert!(
+        !run.status.success(),
+        "run must fail while the backend is absent"
+    );
+    fs::remove_file(home.join("fail-all-restarts")).unwrap();
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = ok(home, &["account", "codex-daemon", "status"]);
+        if status.contains("server-ready") && status.contains("\"a\"") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "daemon did not recover: {status}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    fs::write(home.join("fail-b-slow"), "").unwrap();
+    let pending = cmd(home, &["account", "switch", "codex", "b"])
+        .output()
+        .unwrap();
+    assert!(pending.status.success());
+    assert!(
+        String::from_utf8_lossy(&pending.stdout)
+            .to_lowercase()
+            .contains("pending")
+    );
+    for id in ["a", "b"] {
+        let renamed = cmd(home, &["account", "rename", "codex", id, "blocked"])
+            .output()
+            .unwrap();
+        assert!(
+            !renamed.status.success(),
+            "rename during pending unexpectedly succeeded"
+        );
+    }
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = ok(home, &["account", "codex-daemon", "status"]);
+        if status.contains("server-ready") && status.contains("\"a\"") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "delayed failure did not recover: {status}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    assert!(
+        fs::read_to_string(home.join(".codex/auth.json"))
+            .unwrap()
+            .contains("default-a")
+    );
+    fs::remove_file(home.join("fail-b-slow")).unwrap();
+    ok(home, &["account", "codex-daemon", "run"]);
     let refused = cmd(home, &["account", "remove", "codex", "a"])
         .output()
         .unwrap();
@@ -273,7 +368,29 @@ sys.exit(2)
     let removed = ok(home, &["account", "remove", "codex", "b"]);
     assert!(removed.contains("remains on disk"));
     assert_eq!(fs::read(&login_b).unwrap(), credential);
+    fs::write(home.join("stall-inspection"), "").unwrap();
+    let stalled = cmd(home, &["account", "switch", "codex", "a"])
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !home.join("stall-entered").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "stalled inspection did not begin"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let start = Instant::now();
     ok(home, &["account", "codex-daemon", "stop"]);
+    assert!(
+        start.elapsed() < Duration::from_secs(6),
+        "stop blocked behind notifications"
+    );
+    let failed = stalled.wait_with_output().unwrap();
+    assert!(!failed.status.success());
+    fs::remove_file(home.join("stall-inspection")).unwrap();
     assert!(server.0.wait().unwrap().success());
     assert!(ok(home, &["account", "codex-daemon", "status"]).contains("stopped"));
     fs::write(home.join(".codex/auth.json"), auth("b", "default-b")).unwrap();
@@ -300,8 +417,37 @@ sys.exit(2)
         );
         thread::sleep(Duration::from_millis(50));
     }
-    ok(home, &["account", "codex-daemon", "stop"]);
-    assert!(restarted.0.wait().unwrap().success());
+    fs::write(home.join("hang-a-start"), "").unwrap();
+    let pending = cmd(home, &["account", "switch", "codex", "a"])
+        .output()
+        .unwrap();
+    assert!(pending.status.success());
+    assert!(
+        String::from_utf8_lossy(&pending.stdout)
+            .to_lowercase()
+            .contains("pending")
+    );
+    let pid: u32 = fs::read_to_string(home.join("hung-target-pid"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    assert_eq!(
+        unsafe { nix::libc::kill(restarted.0.id() as i32, nix::libc::SIGTERM) },
+        0
+    );
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while restarted.0.try_wait().unwrap().is_none() {
+        assert!(
+            Instant::now() < deadline,
+            "SIGTERM did not stop stuck startup"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(
+        !Path::new(&format!("/proc/{pid}")).exists(),
+        "startup child was not reaped"
+    );
+    assert!(ok(home, &["account", "codex-daemon", "status"]).contains("stopped"));
 }
 
 #[test]

@@ -1,5 +1,6 @@
 mod proxy;
 mod startup;
+pub(super) use startup::{preflight, preflight_remove, preflight_rename};
 mod threads;
 use super::{fsutil::create_private_dir, spec::Provider, store::Store};
 use std::{
@@ -452,6 +453,7 @@ fn serve(store: &Store) -> Result<u8, String> {
         Arc<AtomicBool>,
     )> = None;
     let mut next_recovery = Instant::now();
+    let mut rollback = None;
     let mut running_home = home.clone();
     transition(store, "server-ready", &active.id)?;
     eprintln!("Managed Codex server started for {}", active.id);
@@ -478,20 +480,35 @@ fn serve(store: &Store) -> Result<u8, String> {
                     frozen = None;
                 }
                 Err(error) => {
+                    rollback = Some(id.clone());
                     transition(store, "recovery-pending", &id)?;
                     eprintln!("managed Codex recovery pending: {error}");
                 }
             }
         }
-        if stopping.load(Ordering::SeqCst) && pending.is_none() {
-            drain_server(store, &mut child.as_mut().expect("server is owned").0)?;
-            break;
+        if stopping.load(Ordering::SeqCst) {
+            if let Some((_, _, cancel)) = &pending {
+                if !cancel.swap(true, Ordering::SeqCst) { transition(store, "stopping", "")?; }
+            } else {
+                drain_server(store, &mut child.as_mut().expect("server is owned").0)?;
+                break;
+            }
         }
         if frozen.is_some() && pending.is_none() && Instant::now() >= next_recovery {
             next_recovery = Instant::now() + Duration::from_secs(1);
-            if let Some(_owner) = try_switch_lock(store)? {
+            if let Some(_owner) = startup::try_switch_lock(store)? {
+                if let Some(id) = rollback.as_deref() {
+                    match startup::rollback_failed_switch(store, id, &running_home) {
+                        Ok(()) => rollback = None,
+                        Err(error) => {
+                            eprintln!("managed Codex rollback pending: {error}");
+                            continue;
+                        }
+                    }
+                }
                 match store.active(Provider::Codex) {
-                    Ok(Some(active)) if account_home(store, &active.identity) == running_home => {
+                    Ok(Some(active)) if account_home(store, &active.identity) == running_home
+                        && startup::server_is_ready(store, &mut child.as_mut().expect("server is owned").0)? => {
                         transition(store, "server-ready", &active.id)?;
                         frozen = None;
                     }
@@ -550,10 +567,18 @@ fn serve(store: &Store) -> Result<u8, String> {
         let result = if pending.is_some() {
             Err("account switch is still pending".into())
         } else if request.trim() == "PING" {
-            Ok(())
+            if frozen.is_some() || !startup::server_is_ready(store, &mut child.as_mut().expect("server is owned").0)? { Err("managed Codex server is not ready".into()) } else { Ok(()) }
+        } else if request.trim() == "RENAME-CHECK" {
+            if frozen.is_some() { Err("managed Codex recovery is pending".into()) } else { Ok(()) }
         } else if request.trim() == "CANCEL" {
-            frozen = None;
-            Ok(())
+            if startup::server_is_ready(store, &mut child.as_mut().expect("server is owned").0)? {
+                frozen = None;
+                Ok(())
+            } else {
+                Err("managed Codex recovery is pending".into())
+            }
+        } else if request.trim().starts_with("REMOVE-CHECK ") && frozen.is_some() {
+            Err("managed Codex recovery is pending".into())
         } else if let Some(id) = request.trim().strip_prefix("REMOVE-CHECK ") {
             match store.find(Provider::Codex, id) {
                 Ok(account) if account_home(store, &account.identity) == running_home => Err("cannot remove the login used by the managed Codex server; switch or stop it first".into()),
@@ -596,6 +621,7 @@ fn serve(store: &Store) -> Result<u8, String> {
                                 Ok(())
                             }
                             Err(error) => {
+                                rollback = Some(id.clone());
                                 transition(store, "recovery-pending", &id)?;
                                 Err(error)
                             }
@@ -625,19 +651,6 @@ fn serve(store: &Store) -> Result<u8, String> {
     Ok(0)
 }
 
-fn try_switch_lock(store: &Store) -> Result<Option<std::fs::File>, String> {
-    let file = std::fs::OpenOptions::new()
-        .write(true)
-        .create(true)
-        .truncate(false)
-        .open(root(store).join("switch.lock"))
-        .map_err(|e| e.to_string())?;
-    match fs4::FileExt::try_lock(&file) {
-        Ok(()) => Ok(Some(file)),
-        Err(fs4::TryLockError::WouldBlock) => Ok(None),
-        Err(error) => Err(format!("could not inspect Codex switch owner: {error}")),
-    }
-}
 
 fn switch_server(
     store: &Store,
@@ -654,7 +667,7 @@ fn switch_server(
     if active.id != id {
         return Err("default Codex account changed during the switch".into());
     }
-    if *running_home == home {
+    if *running_home == home && startup::server_is_ready(store, child)? {
         return Ok(());
     }
     let old_home = running_home.clone();
@@ -671,6 +684,7 @@ fn switch_server(
         }
         Err(error) if error.starts_with("UNCERTAIN:") => Err(error),
         Err(error) if cancel.load(Ordering::SeqCst) => Err(error),
+        Err(error) if home == old_home => Err(error),
         Err(error) => match start_server(store, &old_home, cancel) {
             Ok(previous) => {
                 *child = previous;
@@ -717,15 +731,6 @@ fn drain_server(store: &Store, child: &mut Child) -> Result<(), String> {
         std::thread::sleep(Duration::from_millis(50));
     }
     Ok(())
-}
-
-pub(super) fn preflight_remove(store: &Store, id: &str) -> Result<(), String> {
-    send(store, &format!("REMOVE-CHECK {id}"))?;
-    Ok(())
-}
-
-pub(super) fn preflight(store: &Store, id: &str) -> Result<bool, String> {
-    send(store, &format!("CHECK {id}"))
 }
 
 pub(super) enum Follow {

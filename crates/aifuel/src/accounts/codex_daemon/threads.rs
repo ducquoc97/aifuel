@@ -1,19 +1,38 @@
-use std::{os::unix::net::UnixStream, path::Path, time::Duration};
+use std::{
+    os::unix::net::UnixStream,
+    path::Path,
+    time::{Duration, Instant},
+};
 
 pub(super) fn preserve_threads(backend: &Path) -> Result<(), String> {
+    let deadline = Instant::now() + Duration::from_secs(3);
     let stream = UnixStream::connect(backend)
         .map_err(|e| format!("could not inspect Codex threads: {e}"))?;
-    stream
-        .set_read_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| e.to_string())?;
-    stream
-        .set_write_timeout(Some(Duration::from_secs(5)))
-        .map_err(|e| e.to_string())?;
-    let (mut ws, _) = tungstenite::client("ws://localhost", stream)
-        .map_err(|e| format!("could not inspect Codex threads: {e}"))?;
+    stream.set_nonblocking(true).map_err(|e| e.to_string())?;
+    let handshake = tungstenite::client("ws://localhost", stream);
+    let (mut ws, _) = match handshake {
+        Ok(result) => result,
+        Err(tungstenite::HandshakeError::Failure(error)) => {
+            return Err(format!("could not inspect Codex threads: {error}"));
+        }
+        Err(tungstenite::HandshakeError::Interrupted(mut handshake)) => loop {
+            if Instant::now() >= deadline {
+                return Err("Codex thread inspection timed out".into());
+            }
+            std::thread::sleep(Duration::from_millis(5));
+            match handshake.handshake() {
+                Ok(result) => break result,
+                Err(tungstenite::HandshakeError::Failure(error)) => {
+                    return Err(format!("could not inspect Codex threads: {error}"));
+                }
+                Err(tungstenite::HandshakeError::Interrupted(next)) => handshake = next,
+            }
+        },
+    };
     rpc(
         &mut ws,
         1,
+        deadline,
         "initialize",
         serde_json::json!({
             "clientInfo": {"name":"aifuel-switch", "version":"0.1"},
@@ -32,6 +51,7 @@ pub(super) fn preserve_threads(backend: &Path) -> Result<(), String> {
         let page = rpc(
             &mut ws,
             sequence,
+            deadline,
             "thread/loaded/list",
             serde_json::json!({"cursor":cursor}),
         )?;
@@ -49,6 +69,7 @@ pub(super) fn preserve_threads(backend: &Path) -> Result<(), String> {
                     rpc(
                         ws,
                         sequence,
+                        deadline,
                         "thread/read",
                         serde_json::json!({"threadId":id,"includeTurns":include}),
                     )
@@ -113,16 +134,26 @@ pub(super) fn preserve_threads(backend: &Path) -> Result<(), String> {
 fn rpc(
     ws: &mut tungstenite::WebSocket<UnixStream>,
     id: u64,
+    deadline: Instant,
     method: &str,
     params: serde_json::Value,
 ) -> Result<serde_json::Value, String> {
+    set_deadline(ws, deadline)?;
     let message = serde_json::json!({"id":id,"method":method,"params":params});
     ws.send(tungstenite::Message::Text(message.to_string().into()))
         .map_err(|e| e.to_string())?;
     loop {
-        let message = ws
-            .read()
-            .map_err(|e| format!("Codex {method} failed: {e}"))?;
+        set_deadline(ws, deadline)?;
+        let message = match ws.read() {
+            Ok(message) => message,
+            Err(tungstenite::Error::Io(error))
+                if error.kind() == std::io::ErrorKind::WouldBlock =>
+            {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            }
+            Err(error) => return Err(format!("Codex {method} failed: {error}")),
+        };
         let tungstenite::Message::Text(text) = message else {
             continue;
         };
@@ -137,4 +168,18 @@ fn rpc(
             .cloned()
             .ok_or_else(|| format!("Codex {method} was rejected"));
     }
+}
+
+fn set_deadline(ws: &tungstenite::WebSocket<UnixStream>, deadline: Instant) -> Result<(), String> {
+    let remaining = deadline
+        .checked_duration_since(Instant::now())
+        .filter(|duration| !duration.is_zero())
+        .ok_or("Codex thread inspection timed out")?;
+    ws.get_ref()
+        .set_read_timeout(Some(remaining))
+        .map_err(|e| e.to_string())?;
+    ws.get_ref()
+        .set_write_timeout(Some(remaining))
+        .map_err(|e| e.to_string())?;
+    Ok(())
 }
