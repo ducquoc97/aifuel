@@ -359,6 +359,9 @@ impl<'a> Session<'a> {
         });
         match owner {
             Some(account) => {
+                if is_default(self.store, &account)? {
+                    return Err("the session account is now the default login; stop the default session before reconciling these credentials".to_owned());
+                }
                 if account.provider == Provider::Claude {
                     super::spec::recover_claude_write(
                         &self
@@ -526,7 +529,7 @@ impl<'a> Session<'a> {
                 _ = ticks.tick() => {
                     match self.sync_back() {
                         Ok(()) => {},
-                        Err(error) if error == super::quota::QUOTA_BUSY => continue,
+                        Err(error) if error == super::quota::QUOTA_BUSY || error.starts_with("the session account is now the default login") => continue,
                         Err(error) => return Err(error),
                     }
                     cooldown = cooldown.saturating_sub(1);

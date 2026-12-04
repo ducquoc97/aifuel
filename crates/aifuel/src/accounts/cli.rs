@@ -135,7 +135,8 @@ fn repair_claude(args: &[String]) -> Result<u8, String> {
     let store = Store::from_environment()?;
     let spec = Provider::Claude.spec();
     let accounts_dir = store.config_dir.join("accounts");
-    if matches!(std::fs::symlink_metadata(&accounts_dir), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound) {
+    if matches!(std::fs::symlink_metadata(&accounts_dir), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound)
+    {
         super::fsutil::create_private_dir(&accounts_dir)?;
     }
     require_repair_directory(&accounts_dir)?;
@@ -239,11 +240,18 @@ pub(super) fn autosave(store: &Store, only: Option<Provider>, previous: &[String
 
 /// Every provider's default-login state, skipping none (callers filter).
 fn active_states(store: &Store, only: Option<Provider>) -> Result<Vec<(Provider, Active)>, String> {
-    PROVIDERS
+    let mut states = Vec::new();
+    for provider in PROVIDERS
         .into_iter()
-        .filter(|provider| only.is_none_or(|p| p == *provider))
-        .map(|provider| Ok((provider, store.active_state(provider)?)))
-        .collect()
+        .filter(|p| only.is_none_or(|v| v == *p))
+    {
+        match store.active_state(provider) {
+            Ok(state) => states.push((provider, state)),
+            Err(error) if only.is_none() => eprintln!("aifuel: {}: {error}", provider.as_str()),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(states)
 }
 
 fn describe_active(provider: Provider, state: &Active) -> String {

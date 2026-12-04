@@ -1,6 +1,50 @@
 use super::*;
 
 #[test]
+fn pending_claude_does_not_hide_other_providers() {
+    let directory = TestDirectory::new("account-cli-pending-isolation");
+    let home = directory.path();
+    sign_in(home, "ua", "ann@example.com");
+    fs::write(
+        home.join(".claude/.credentials.json.aifuel-pending"),
+        b"pending",
+    )
+    .unwrap();
+    fs::create_dir_all(home.join(".copilot")).unwrap();
+    fs::write(home.join(".copilot/config.json"), r#"{"copilotTokens":{"https://github.com:alice":"fake-token"},"lastLoggedInUser":{"host":"https://github.com","login":"alice"}}"#).unwrap();
+    for args in [["account", "current"], ["account", "list"]] {
+        let output = Command::new(env!("CARGO_BIN_EXE_aifuel"))
+            .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("APPDATA", home)
+            .env("XDG_CONFIG_HOME", home.join(".config"))
+            .env("AIFUEL_ACCOUNT_AUTOSAVE", "0")
+            .env("AIFUEL_COPILOT_USER_URL", "http://127.0.0.1:1")
+            .env("AIFUEL_COPILOT_TOKEN_URL", "http://127.0.0.1:1")
+            .env_remove("CLAUDE_CONFIG_DIR")
+            .env_remove("CODEX_HOME")
+            .env_remove("COPILOT_HOME")
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert!(
+            String::from_utf8_lossy(&output.stdout)
+                .to_lowercase()
+                .contains("copilot")
+        );
+        assert!(String::from_utf8_lossy(&output.stderr).contains("repair-claude"));
+    }
+    let targeted = run(home, &["account", "current", "claude"]);
+    assert!(!targeted.status.success());
+    assert!(String::from_utf8_lossy(&targeted.stderr).contains("repair-claude"));
+}
+
+#[test]
 fn repair_claude_requires_offline_confirmation_and_restores_chosen_files() {
     let directory = TestDirectory::new("account-cli-repair-default");
     let home = directory.path();
@@ -270,10 +314,22 @@ fn repair_rejects_symlinked_parents_and_login_entries() {
     let current = run(home, &["account", "current", "claude"]);
     assert!(!current.status.success());
     assert_eq!(fs::read(&credentials).unwrap(), credential_bytes);
-    assert!(fs::symlink_metadata(&marker).unwrap().file_type().is_symlink());
+    assert!(
+        fs::symlink_metadata(&marker)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     fs::remove_file(&marker).unwrap();
     symlink(&target, &marker).unwrap();
-    let args = ["account", "repair-claude", "--default", "--use", "old", "--offline-confirmed"];
+    let args = [
+        "account",
+        "repair-claude",
+        "--default",
+        "--use",
+        "old",
+        "--offline-confirmed",
+    ];
     assert!(!run(home, &args).status.success());
     assert_eq!(fs::read(&target).unwrap(), journal_bytes);
     fs::remove_file(&marker).unwrap();
@@ -281,14 +337,27 @@ fn repair_rejects_symlinked_parents_and_login_entries() {
     fs::remove_file(&identity).unwrap();
     symlink(home.join("missing"), &identity).unwrap();
     assert!(!run(home, &args).status.success());
-    assert!(fs::symlink_metadata(&identity).unwrap().file_type().is_symlink());
+    assert!(
+        fs::symlink_metadata(&identity)
+            .unwrap()
+            .file_type()
+            .is_symlink()
+    );
     fs::remove_file(&identity).unwrap();
     fs::write(&identity, &identity_bytes).unwrap();
     let parent = home.join(".config/aifuel/accounts/claude");
     let outside = home.join("outside");
     fs::create_dir_all(outside.join("bob")).unwrap();
     symlink(&outside, &parent).unwrap();
-    let profile = ["account", "repair-claude", "--profile", "bob", "--use", "old", "--offline-confirmed"];
+    let profile = [
+        "account",
+        "repair-claude",
+        "--profile",
+        "bob",
+        "--use",
+        "old",
+        "--offline-confirmed",
+    ];
     assert!(!run(home, &profile).status.success());
 }
 
@@ -302,10 +371,20 @@ fn repair_rejects_invalid_recorded_login_without_modifying_files() {
     let identity_bytes = fs::read(&identity).unwrap();
     let credential_bytes = fs::read(&credentials).unwrap();
     let marker = credentials.with_extension("json.aifuel-pending");
-    let args = ["account", "repair-claude", "--default", "--use", "old", "--offline-confirmed"];
+    let args = [
+        "account",
+        "repair-claude",
+        "--default",
+        "--use",
+        "old",
+        "--offline-confirmed",
+    ];
     for (old_identity, old_credentials) in [
         (Some(b"[]".to_vec()), None),
-        (Some(identity_bytes.clone()), Some(br#"{"claudeAiOauth":null}"#.to_vec())),
+        (
+            Some(identity_bytes.clone()),
+            Some(br#"{"claudeAiOauth":null}"#.to_vec()),
+        ),
     ] {
         let journal = serde_json::json!({"old_identity":old_identity,"old_credentials":old_credentials,"new_identity":identity_bytes,"new_credentials":credential_bytes});
         fs::write(&marker, serde_json::to_vec(&journal).unwrap()).unwrap();
