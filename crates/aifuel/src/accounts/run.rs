@@ -61,7 +61,7 @@ pub fn command(args: &[String]) -> Result<u8, String> {
     let current = runtime.block_on(choose(&store, provider, request.id.as_deref()))?;
     let threshold = match request.threshold {
         Some(threshold) => threshold,
-        None => store.load()?.settings.auto_threshold_percent,
+        None => store.auto_rotate(provider)?.threshold_remaining,
     };
     let mut session = Session::start(&store, current, threshold, request.interval)?;
     let result = runtime.block_on(session.supervise(&request.command));
@@ -102,8 +102,8 @@ pub(super) fn parse(args: &[String]) -> Result<Request, String> {
                     next_value(options, &mut index, "--threshold")?
                         .parse::<f64>()
                         .ok()
-                        .filter(|value| (1.0..=100.0).contains(value))
-                        .ok_or("--threshold must be a percentage between 1 and 100")?,
+                        .filter(|value| (0.0..=super::auto::MAX_THRESHOLD).contains(value))
+                        .ok_or("--threshold must be the percent remaining, 0 to 99")?,
                 );
             }
             "--interval" => {
@@ -353,7 +353,7 @@ impl<'a> Session<'a> {
                     cooldown = cooldown.saturating_sub(1);
                     let Some(left) = self.headroom().await else { continue };
                     if self.spec.live_reload {
-                        if 100.0 - left >= self.threshold && cooldown == 0 && !self.swap_to_best().await? {
+                        if left <= self.threshold && cooldown == 0 && !self.swap_to_best().await? {
                             // Nothing better now; look again in a few polls.
                             cooldown = 5;
                         }

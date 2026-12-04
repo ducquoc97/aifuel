@@ -52,7 +52,8 @@ Permission requests are never auto-approved. A run that asks for one prints the 
 - `account list|add|import|remove`. `import claude FILE` names a loose credential snapshot through the OAuth profile.
 - `account switch PROVIDER ID|--best` makes another account the default login. A running Claude session picks it up on its next request. Codex and Copilot need a restart, then `codex resume --last` continues the conversation.
 - `account run ID|--auto -- CMD...` runs one harness under a chosen account (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `COPILOT_HOME`) without touching the default login. When that account runs out, Codex is restarted on the best other account with `resume <its own session>` and your options. Several runs at once stay separate.
-- `account auto` switches the default login to the best account when the active one nears its limit.
+- `account auto [--provider P] [--threshold PCT] [--interval SECS] [--once]` switches the default login to the account with the most quota left once the active one has `PCT`% or less remaining (default 5, range 0..=99). It checks every 30s (`--interval` overrides the saved setting; range 10..=3600), honours the saved pool, and stops when every account in the pool is out.
+- The dashboard runs the same rotation per provider while the server is up. Configure it from Accounts > Auto-switch, or `PUT /api/accounts/auto/{provider}` with `{enabled, threshold_remaining, pool, interval_seconds}`. `pool: null` means all accounts. The interval is global and re-read every tick. A Claude provider that is backing off after a usage 429 is skipped for that tick, and the last snapshot is used.
 
 ## API-key and session credentials
 

@@ -26,6 +26,7 @@ export function Region({
   icon,
   title,
   action,
+  note,
   quiet,
   children,
 }: {
@@ -33,6 +34,7 @@ export function Region({
   icon?: ReactNode;
   title: string;
   action?: ReactNode;
+  note?: string;
   quiet?: boolean;
   children: ReactNode;
 }) {
@@ -46,8 +48,9 @@ export function Region({
       >
         {icon}
         <span className="whitespace-nowrap">{title}</span>
-        {action && <span className="ml-auto shrink-0">{action}</span>}
+        {action && <span className="ml-auto flex shrink-0 gap-2">{action}</span>}
       </div>
+      {note && <div className="truncate pt-2 text-xs text-ink-48">{note}</div>}
       <div className="divide-y divide-hairline">{children}</div>
     </section>
   );
@@ -273,11 +276,11 @@ export function ConfirmDialog({
         <div className="text-[15px] font-semibold tracking-[-0.011em]">{title}</div>
         <div className="mt-2 text-[13px] text-ink-48">{children}</div>
         <div className="mt-5 flex justify-end gap-2">
-          <Button onClick={onCancel} autoFocus>
+          <Button className="min-w-20" onClick={onCancel} autoFocus>
             {cancelLabel}
           </Button>
           {confirmLabel && (
-            <Button variant="primary" disabled={busy} onClick={onConfirm}>
+            <Button className="min-w-20" variant="primary" disabled={busy} onClick={onConfirm}>
               {confirmLabel}
             </Button>
           )}

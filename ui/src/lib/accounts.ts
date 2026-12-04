@@ -40,8 +40,30 @@ export interface AccountView {
   reset_credits?: ResetCredits | null;
 }
 
+export interface AutoEvent {
+  at: number;
+  from?: string;
+  to?: string;
+  exhausted?: boolean;
+  next_reset?: number;
+}
+
+export interface AutoRotate {
+  enabled: boolean;
+  threshold_remaining: number;
+  pool: string[] | null;
+  last: AutoEvent | null;
+}
+
+export type AutoSettings = Record<AccountView["provider"], AutoRotate>;
+
+export const AUTO_INTERVAL = { min: 10, max: 3600 };
+export const AUTO_THRESHOLD = { min: 0, max: 99 };
+
 export interface AccountsResponse {
   accounts: AccountView[];
+  auto: AutoSettings;
+  auto_interval_seconds: number;
 }
 
 export const PROVIDER_TITLE: Record<AccountView["provider"], string> = {

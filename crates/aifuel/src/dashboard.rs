@@ -71,6 +71,7 @@ where
 
     // One thread per request: a held-open `/v1` SSE stream must never block
     // `/api/usage` or the static assets behind the same listener.
+    aifuel::accounts::spawn_background();
     let shared = Arc::new(Shared {
         facade,
         runtime,
@@ -289,6 +290,12 @@ fn handle_request<C>(
         (&Method::Get, "/api/accounts") => {
             let result = runtime.block_on(aifuel::accounts::api::list(force));
             respond_result(request, result);
+        }
+        (&Method::Put, auto) if auto.starts_with("/api/accounts/auto/") => {
+            let provider = &auto["/api/accounts/auto/".len()..];
+            respond_with_body(request, |body| {
+                aifuel::accounts::api::set_auto(provider, body)
+            })
         }
         (&Method::Post, "/api/accounts/switch") => respond_with_body(request, |body| {
             runtime.block_on(aifuel::accounts::api::switch(body))

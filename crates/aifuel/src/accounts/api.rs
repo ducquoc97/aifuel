@@ -1,5 +1,6 @@
 //! The dashboard's view of accounts: JSON in, JSON out, never credentials.
 
+use super::auto::AutoRotate;
 use super::quota::{candidates, collect_views, invalidate, pick_best};
 use super::refresh::{redeem_reset, refresh as refresh_account, refresh_all};
 use super::spec::Provider;
@@ -32,7 +33,43 @@ pub struct AddBody {
 pub async fn list(force: bool) -> Result<Value, String> {
     let store = Store::from_environment()?;
     let accounts = collect_views(&store, None, !force).await?;
-    Ok(json!({ "accounts": accounts }))
+    let mut payload = auto_payload(&store)?;
+    payload["accounts"] = json!(accounts);
+    Ok(payload)
+}
+
+fn auto_payload(store: &Store) -> Result<Value, String> {
+    Ok(json!({
+        "auto": auto_state(store)?,
+        "auto_interval_seconds": store.load()?.settings.auto_interval_seconds,
+    }))
+}
+
+/// Each provider's rotation settings plus the last thing the rotator did.
+fn auto_state(store: &Store) -> Result<Value, String> {
+    let mut events = store.auto_events();
+    let mut state = serde_json::Map::new();
+    for provider in super::spec::PROVIDERS {
+        let mut entry = json!(store.auto_rotate(provider)?);
+        entry["last"] = json!(events.remove(&provider));
+        state.insert(provider.as_str().to_owned(), entry);
+    }
+    Ok(Value::Object(state))
+}
+
+#[derive(Deserialize)]
+pub struct AutoBody {
+    #[serde(flatten)]
+    pub config: AutoRotate,
+    /// The shared check interval; omit to leave it unchanged.
+    pub interval_seconds: Option<u64>,
+}
+
+pub fn set_auto(provider: &str, body: AutoBody) -> Result<Value, String> {
+    let provider = Provider::parse(provider)?;
+    let store = Store::from_environment()?;
+    store.set_auto_rotate(provider, body.config, body.interval_seconds)?;
+    auto_payload(&store)
 }
 
 /// Re-fetch one account's quota, bypassing the cache but not the cooldown.

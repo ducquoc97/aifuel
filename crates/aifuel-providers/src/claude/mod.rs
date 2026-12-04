@@ -62,6 +62,18 @@ pub(crate) async fn oauth_account(
     }))
 }
 
+/// Whether the usage endpoint is backing off a 429 for the credential file
+/// at `path`; its last good snapshot is being served until the backoff ends.
+pub(crate) fn backing_off_at(service: &ProviderMonitoring, path: &Path) -> bool {
+    let Ok(credentials) = read_json(path) else {
+        return false;
+    };
+    deep_find(&credentials, &["accessToken", "access_token"])
+        .and_then(Value::as_str)
+        .and_then(|token| usage_cache::backoff_remaining(&service.config.claude_usage_url, token))
+        .is_some()
+}
+
 /// Collect usage with the credential file at `path` instead of the default login.
 pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> ProviderUsage {
     let credentials = match read_json(path) {

@@ -30,6 +30,10 @@ pub struct AccountView {
     pub windows: Vec<QuotaWindow>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reset_credits: Option<ResetCredits>,
+    /// The provider is rate limiting this account's quota reads, so the
+    /// windows are a served snapshot. Auto-rotation does not act on it.
+    #[serde(skip)]
+    pub backing_off: bool,
 }
 
 impl AccountView {
@@ -49,13 +53,34 @@ pub async fn collect_views(
     only: Option<Provider>,
     cached: bool,
 ) -> Result<Vec<AccountView>, String> {
+    let max_age = if cached { CACHE_TTL } else { Duration::ZERO };
+    collect(store, only, max_age, None).await
+}
+
+/// Like `collect_views`, but accepts quota no older than `max_age` and
+/// lets Claude's usage endpoint be asked that often. Its 429 backoff still
+/// applies and is reported as `backing_off`.
+pub async fn collect_views_within(
+    store: &Store,
+    only: Option<Provider>,
+    max_age: Duration,
+) -> Result<Vec<AccountView>, String> {
+    collect(store, only, max_age, Some(max_age)).await
+}
+
+async fn collect(
+    store: &Store,
+    only: Option<Provider>,
+    max_age: Duration,
+    claude_min_interval: Option<Duration>,
+) -> Result<Vec<AccountView>, String> {
     let accounts: Vec<Account> = store
         .load()?
         .accounts
         .into_iter()
         .filter(|account| only.is_none_or(|provider| account.provider == provider))
         .collect();
-    let monitoring = Arc::new(monitoring(store)?);
+    let monitoring = Arc::new(monitoring_with(store, claude_min_interval)?);
     let mut active = HashMap::new();
     for provider in super::spec::PROVIDERS {
         active.insert(provider, store.active(provider)?.map(|account| account.id));
@@ -75,16 +100,26 @@ pub async fn collect_views(
         let monitoring = Arc::clone(&monitoring);
         tasks.spawn(async move {
             let key = (account.provider, account.id.clone());
-            let usage = match cached_usage(&key, cached) {
-                Some(usage) => usage,
-                None => {
+            let fake = super::fake_quota::lookup(account.provider, &account.id);
+            let usage = match (&fake, cached_usage(&key, max_age)) {
+                (Some((usage, _)), _) => usage.clone(),
+                (None, Some(usage)) => usage,
+                (None, None) => {
                     let usage =
                         collect_usage(&monitoring, account.provider, &layout.credentials).await;
                     store_usage(key, &usage);
                     usage
                 }
             };
-            view(&account, is_active, usage)
+            let mut view = view(&account, is_active, usage);
+            view.backing_off = match fake {
+                Some((_, backoff)) => backoff,
+                None => {
+                    account.provider == Provider::Claude
+                        && monitoring.claude_backing_off_at(&layout.credentials)
+                }
+            };
+            view
         });
     }
     let mut views = Vec::new();
@@ -109,7 +144,18 @@ pub async fn collect_usage(
 }
 
 pub fn monitoring(store: &Store) -> Result<ProviderMonitoring, String> {
-    ProviderMonitoring::new(store.home(), CollectionConfig::from_environment())
+    monitoring_with(store, None)
+}
+
+fn monitoring_with(
+    store: &Store,
+    claude_min_interval: Option<Duration>,
+) -> Result<ProviderMonitoring, String> {
+    let mut config = CollectionConfig::from_environment();
+    if let Some(interval) = claude_min_interval {
+        config.claude_usage_min_interval = interval;
+    }
+    ProviderMonitoring::new(store.home(), config)
 }
 
 pub(super) fn view(account: &Account, active: bool, usage: ProviderUsage) -> AccountView {
@@ -123,16 +169,17 @@ pub(super) fn view(account: &Account, active: bool, usage: ProviderUsage) -> Acc
         detail: usage.detail,
         windows: usage.windows,
         reset_credits: usage.reset_credits,
+        backing_off: false,
     }
 }
 
-fn cached_usage(key: &(Provider, String), allowed: bool) -> Option<ProviderUsage> {
-    if !allowed {
+fn cached_usage(key: &(Provider, String), max_age: Duration) -> Option<ProviderUsage> {
+    if max_age.is_zero() {
         return None;
     }
     let cache = CACHE.lock().ok()?;
     let (at, usage) = cache.as_ref()?.get(key)?;
-    (at.elapsed() < CACHE_TTL).then(|| usage.clone())
+    (at.elapsed() < max_age).then(|| usage.clone())
 }
 
 /// Drop cached quota after the registry or default login changed.
@@ -151,6 +198,8 @@ pub(super) fn store_usage(key: (Provider, String), usage: &ProviderUsage) {
 }
 
 /// Remaining percent of the tightest window and when that window resets.
+/// Windows with no percent (unlimited or unknown) are ignored, never read
+/// as 0. When several windows tie, the one that resets last binds.
 pub fn tightest(windows: &[QuotaWindow]) -> Option<(f64, Option<f64>)> {
     windows
         .iter()
@@ -160,7 +209,12 @@ pub fn tightest(windows: &[QuotaWindow]) -> Option<(f64, Option<f64>)> {
                 .or_else(|| window.used_percent.map(|used| 100.0 - used))?;
             Some((remaining, window.resets_at))
         })
-        .min_by(|a, b| a.0.total_cmp(&b.0))
+        .min_by(|a, b| {
+            a.0.total_cmp(&b.0).then_with(|| {
+                b.1.unwrap_or(f64::NEG_INFINITY)
+                    .total_cmp(&a.1.unwrap_or(f64::NEG_INFINITY))
+            })
+        })
 }
 
 #[derive(Debug, Clone, PartialEq)]

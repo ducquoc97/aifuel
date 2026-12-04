@@ -12,6 +12,8 @@ use std::time::{Duration, Instant};
 
 const DEFAULT_RETRY_AFTER: Duration = Duration::from_secs(300);
 const MAX_RETRY_AFTER: Duration = Duration::from_secs(3600);
+/// A callers' shorter `min_interval` never shortens a 429 backoff below this.
+const MIN_BACKOFF: Duration = Duration::from_secs(60);
 
 pub(super) enum Fetched {
     Usage(ProviderUsage),
@@ -77,12 +79,24 @@ where
             }
             let wait = retry_after
                 .unwrap_or(DEFAULT_RETRY_AFTER)
-                .clamp(min_interval, MAX_RETRY_AFTER);
+                .clamp(min_interval.max(MIN_BACKOFF), MAX_RETRY_AFTER);
             slot.retry_at = Some(now + wait);
             slot.checked = None;
             slot.rate_limited(now)
         }
     }
+}
+
+/// How long the credential's 429 backoff still has to run, if it is in one.
+pub(super) fn backoff_remaining(url: &str, token: &str) -> Option<Duration> {
+    let slot = SLOTS
+        .lock()
+        .expect("usage cache mutex")
+        .get(&(url.to_owned(), token.to_owned()))
+        .cloned()?;
+    let slot = slot.try_lock().ok()?;
+    let left = slot.retry_at?.saturating_duration_since(Instant::now());
+    (!left.is_zero()).then_some(left)
 }
 
 impl Slot {

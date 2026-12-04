@@ -61,7 +61,7 @@ Usage: aifuel account list [--json]
        aifuel account rename [claude|codex|copilot] OLD NEW
        aifuel account remove [claude|codex|copilot] ID
        aifuel account run ID|--auto [--provider claude|codex|copilot] -- COMMAND [ARGS...]
-       aifuel account auto [--threshold N] [--interval 60s] [--once]
+       aifuel account auto [--provider claude|codex|copilot] [--threshold N] [--interval 60s] [--once]
 
 Manage several Claude Code, Codex CLI and GitHub Copilot logins.
 list shows every account with its quota and marks the active one;

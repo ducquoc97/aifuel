@@ -130,6 +130,12 @@ impl ProviderMonitoring {
         &self.home_dir
     }
 
+    /// Whether Claude's usage endpoint is rate limiting the credential file
+    /// at `credentials`, so its quota is a served snapshot, not a live read.
+    pub fn claude_backing_off_at(&self, credentials: &Path) -> bool {
+        crate::claude::backing_off_at(self, credentials)
+    }
+
     /// Collect Claude usage for the credential file at `credentials`.
     pub async fn collect_claude_at(&self, credentials: &Path) -> aifuel_core::ProviderUsage {
         crate::claude::collect_at(self, credentials).await

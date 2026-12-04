@@ -1,43 +1,24 @@
 //! `aifuel account auto`: move the default login to the best account when
 //! the active one is nearly out of quota.
 
+mod background;
+mod config;
+mod event;
+mod policy;
+mod tick;
+
+pub use background::spawn as spawn_background;
+pub use config::{AutoRotate, DEFAULT_INTERVAL_SECONDS, INTERVAL_RANGE, MAX_THRESHOLD};
+pub use tick::{Outcome, check};
+
+#[cfg(test)]
+mod tests;
+
 use super::cli::{next_value, parse_provider, print_resume_hint, runtime};
-use super::quota::{AccountView, candidates, collect_views, pick_best};
+use super::quota::{candidates, collect_views, pick_best};
 use super::spec::{PROVIDERS, Provider};
 use super::store::Store;
-use super::switch;
 use std::time::Duration;
-
-#[derive(Debug, PartialEq)]
-pub enum Decision {
-    Stay,
-    Switch(String),
-    /// The active account is over the threshold but nothing is better.
-    NoBetterAccount,
-}
-
-/// Pure policy: switch only when the active account's tightest window is at
-/// or past `threshold` percent used and another usable account has more
-/// headroom. Accounts with errors are never candidates.
-pub fn decide(views: &[AccountView], provider: Provider, threshold: f64) -> Decision {
-    let Some(active) = views
-        .iter()
-        .find(|view| view.provider == provider && view.active)
-    else {
-        return Decision::Stay;
-    };
-    let Some((headroom, _)) = active.headroom() else {
-        return Decision::Stay;
-    };
-    if 100.0 - headroom < threshold {
-        return Decision::Stay;
-    }
-    let others = candidates(views, provider, false);
-    match pick_best(&others) {
-        Some(best) if best.headroom > headroom => Decision::Switch(best.id.clone()),
-        _ => Decision::NoBetterAccount,
-    }
-}
 
 /// The id of the best account other than the active one.
 pub fn best_other(store: &Store, provider: Provider) -> Result<String, String> {
@@ -50,7 +31,7 @@ pub fn best_other(store: &Store, provider: Provider) -> Result<String, String> {
 
 pub fn command(args: &[String]) -> Result<u8, String> {
     let mut threshold = None;
-    let mut interval = Duration::from_secs(60);
+    let mut interval = None;
     let mut once = false;
     let mut provider = None;
     let mut index = 0;
@@ -61,12 +42,16 @@ pub fn command(args: &[String]) -> Result<u8, String> {
                     next_value(args, &mut index, "--threshold")?
                         .parse::<f64>()
                         .ok()
-                        .filter(|value| (1.0..=100.0).contains(value))
-                        .ok_or("--threshold must be a percentage between 1 and 100")?,
+                        .filter(|value| (0.0..=MAX_THRESHOLD).contains(value))
+                        .ok_or("--threshold must be the percent remaining, 0 to 99")?,
                 );
             }
             "--interval" => {
-                interval = parse_interval(&next_value(args, &mut index, "--interval")?)?
+                interval = Some(parse_interval(&next_value(
+                    args,
+                    &mut index,
+                    "--interval",
+                )?)?)
             }
             "--provider" => {
                 provider = Some(parse_provider(Some(&next_value(
@@ -81,61 +66,69 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         index += 1;
     }
     let store = Store::from_environment()?;
-    let threshold = match threshold {
-        Some(value) => value,
-        None => store.load()?.settings.auto_threshold_percent,
-    };
     let runtime = runtime()?;
     loop {
         for candidate in PROVIDERS
             .into_iter()
             .filter(|p| provider.is_none_or(|only| only == *p))
         {
-            if let Err(error) = tick(&runtime, &store, candidate, threshold) {
+            let max_age = match interval {
+                Some(interval) => interval,
+                None => store.auto_interval()?,
+            };
+            if let Err(error) = tick(&runtime, &store, candidate, threshold, max_age) {
                 eprintln!("aifuel: auto {}: {error}", candidate.as_str());
             }
         }
         if once {
             return Ok(0);
         }
-        std::thread::sleep(interval);
+        std::thread::sleep(match interval {
+            Some(interval) => interval,
+            None => store.auto_interval()?,
+        });
     }
 }
 
+/// Running the command is the opt-in, so `enabled` is not consulted; the
+/// saved threshold and pool apply unless `--threshold` overrides it.
 fn tick(
     runtime: &tokio::runtime::Runtime,
     store: &Store,
     provider: Provider,
-    threshold: f64,
+    threshold: Option<f64>,
+    max_age: Duration,
 ) -> Result<(), String> {
-    let views = runtime.block_on(collect_views(store, Some(provider), false))?;
-    if views.is_empty() {
-        return Ok(());
+    let mut config = store.auto_rotate(provider)?;
+    if let Some(threshold) = threshold {
+        config.threshold_remaining = threshold;
     }
-    match decide(&views, provider, threshold) {
-        Decision::Stay => println!(
-            "{}: active account is under {threshold}% used.",
-            provider.as_str()
-        ),
-        Decision::NoBetterAccount => {
-            println!(
-                "{}: active account is over {threshold}% used and no better account exists.",
-                provider.as_str()
-            );
+    let name = provider.as_str();
+    let Some(outcome) = runtime.block_on(check(store, provider, &config, max_age))? else {
+        return Ok(());
+    };
+    match outcome {
+        Outcome::BackingOff => {
+            println!("{name}: quota reads are rate limited; waiting for the next check.")
         }
-        Decision::Switch(id) => {
-            let report = switch::switch(store, provider, &id)?;
+        Outcome::Stayed => println!(
+            "{name}: active account has more than {}% left.",
+            config.threshold_remaining
+        ),
+        Outcome::NoBetterAccount => {
+            println!("{name}: active account is low and no other account has more left.")
+        }
+        Outcome::Exhausted => println!("{name}: every account in the pool is out of quota."),
+        Outcome::Raced => println!("{name}: the default login changed meanwhile; not switching."),
+        Outcome::Switched(report) => {
             if let Some(saved) = &report.saved {
                 println!(
-                    "{}: saved the current login as {} ({}) before switching",
-                    provider.as_str(),
-                    saved.id,
-                    saved.label
+                    "{name}: saved the current login as {} ({}) before switching",
+                    saved.id, saved.label
                 );
             }
             println!(
-                "{}: switched the default login to {}.",
-                provider.as_str(),
+                "{name}: switched the default login to {}.",
                 report.target.label
             );
             print_resume_hint(provider);
@@ -158,8 +151,12 @@ pub(super) fn parse_interval(value: &str) -> Result<Duration, String> {
         "h" => amount * 3600,
         _ => return Err(format!("invalid interval {value:?}; use e.g. 60s or 5m")),
     };
-    if seconds == 0 {
-        return Err("--interval must be positive".to_owned());
+    if !INTERVAL_RANGE.contains(&seconds) {
+        return Err(format!(
+            "--interval must be {} to {} seconds",
+            INTERVAL_RANGE.start(),
+            INTERVAL_RANGE.end()
+        ));
     }
     Ok(Duration::from_secs(seconds))
 }

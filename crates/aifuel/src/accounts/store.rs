@@ -7,9 +7,11 @@
 //! The active account is never stored: it is whichever account's identity
 //! matches the harness's current default login.
 
+use super::auto::{AutoRotate, DEFAULT_INTERVAL_SECONDS};
 use super::fsutil::{create_private_dir, write_private};
 use super::spec::{Login, Provider};
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -26,15 +28,20 @@ pub struct Account {
     pub identity: String,
 }
 
+/// Unknown keys (the retired `auto_threshold_percent`) are ignored on load.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Settings {
-    pub auto_threshold_percent: f64,
+    pub auto: BTreeMap<Provider, AutoRotate>,
+    /// Seconds between auto-rotation checks; one setting for every provider.
+    pub auto_interval_seconds: u64,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            auto_threshold_percent: 90.0,
+            auto: BTreeMap::new(),
+            auto_interval_seconds: DEFAULT_INTERVAL_SECONDS,
         }
     }
 }
@@ -92,6 +99,9 @@ impl Store {
     }
 
     pub fn from_environment() -> Result<Self, String> {
+        if cfg!(test) {
+            return Err("unit tests must use Store::new with a scratch directory".to_owned());
+        }
         Ok(Self::new(
             crate::user_home_dir()?,
             crate::aifuel_config_dir()?,
@@ -296,6 +306,11 @@ impl Store {
             .position(|account| account.provider == provider && account.id == id)
             .expect("found account is in the index");
         let account = index.accounts.remove(position);
+        if let Some(rotation) = index.settings.auto.get_mut(&provider)
+            && let Some(pool) = &mut rotation.pool
+        {
+            pool.retain(|member| member != &id);
+        }
         self.save(&index)?;
         let dir = self.profile_dir(provider, &id);
         if dir.exists() {

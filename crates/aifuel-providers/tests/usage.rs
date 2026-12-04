@@ -243,6 +243,27 @@ async fn claude_rate_limit_keeps_the_last_good_snapshot() {
     assert_eq!(hits.load(Ordering::SeqCst), 2);
 }
 
+// Auto-rotation asks at short intervals: a 429 must still be reported as a
+// backoff, and a short interval must not turn into a short backoff.
+#[tokio::test]
+async fn claude_backoff_is_reported_and_outlasts_a_short_interval() {
+    let home = claude_home(None);
+    let (endpoint, hits) = start_scripted_server(vec![
+        ("200 OK", "", USAGE_BODY),
+        ("429 Too Many Requests", "Retry-After: 1\r\n", "{}"),
+    ]);
+    let monitoring = claude_monitoring(&home, endpoint, Duration::ZERO);
+    let credentials = home.path.join(".claude/.credentials.json");
+
+    monitoring.collect_claude_at(&credentials).await;
+    assert!(!monitoring.claude_backing_off_at(&credentials));
+    monitoring.collect_claude_at(&credentials).await;
+    assert!(monitoring.claude_backing_off_at(&credentials));
+    tokio::time::sleep(Duration::from_millis(1200)).await;
+    monitoring.collect_claude_at(&credentials).await;
+    assert_eq!(hits.load(Ordering::SeqCst), 2, "still inside the 60s floor");
+}
+
 fn cached_config(cached_account: &str, resets: [f64; 2]) -> String {
     format!(
         r#"{{"oauthAccount":{{"accountUuid":"acct-1"}},"cachedUsageUtilization":{{"accountUuid":"{cached_account}","fetchedAtMs":{},"utilization":{{"five_hour":{{"utilization":40,"resets_at":{}}},"seven_day":{{"utilization":90,"resets_at":{}}}}}}}}}"#,
