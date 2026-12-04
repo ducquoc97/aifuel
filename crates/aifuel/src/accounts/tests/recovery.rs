@@ -276,6 +276,13 @@ fn run_rechecks_default_before_installing_profile() {
         .unwrap();
     assert!(error.contains("default claude login"));
     assert!(!store.run_dir(Provider::Claude).exists());
+    let error = rt
+        .block_on(choose(&store, Provider::Claude, Some(&bob.id)))
+        .err()
+        .unwrap();
+    assert!(error.contains("stop Claude and all other credential writers"));
+    assert!(error.contains("--offline-confirmed"));
+    assert!(error.contains("until the switch finishes"));
 }
 
 #[test]

@@ -69,7 +69,7 @@ fn resolve_selection(
     match selection {
         Some(token) => {
             let account = store.find(provider, id)?;
-            verify_selection(provider, id, &account.identity, token)?;
+            verify_selection(provider, &account.id, &account.identity, token)?;
             Ok(Some(account.identity))
         }
         None => Ok(None),
@@ -262,6 +262,11 @@ mod tests {
         write_login("first-account", "same@example.test");
         let (first, _) = ops::snapshot_default(&store, Provider::Claude, None).unwrap();
         let selection = selection_for(Provider::Claude, &first.id, &first.identity).unwrap();
+        assert_eq!(
+            resolve_selection(&store, Provider::Claude, &first.id.to_uppercase(), Some(&selection))
+                .unwrap(),
+            Some(first.identity.clone())
+        );
         {
             let _lock = store.lock().unwrap();
             store.remove(Provider::Claude, &first.id).unwrap();

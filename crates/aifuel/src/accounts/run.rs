@@ -171,11 +171,17 @@ pub(super) async fn choose(
 // The caller holds the account lock while this validates the default login.
 fn ensure_not_default(store: &Store, account: &Account) -> Result<(), String> {
     if is_default(store, account)? {
+        let next = if account.provider == Provider::Claude {
+            "Run the plain command, or stop Claude and all other credential writers, then run `aifuel account switch claude <other> --offline-confirmed`. Keep them stopped until the switch finishes.".to_owned()
+        } else {
+            format!(
+                "Run the plain command, or `aifuel account switch {} <other>` first.",
+                account.provider.as_str()
+            )
+        };
         return Err(format!(
-            "{} is the default {} login: a second session would race it on the rotating refresh token. \
-             Run the plain command, or `aifuel account switch {} <other>` first.",
+            "{} is the default {} login: a second session would race it on the rotating refresh token. {next}",
             account.label,
-            account.provider.as_str(),
             account.provider.as_str()
         ));
     }
