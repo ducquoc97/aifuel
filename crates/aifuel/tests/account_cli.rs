@@ -502,9 +502,41 @@ fn migrating_dismissals_survives_an_unrelated_explicit_add() {
     sign_in(home, "u1", "ann@example.com");
     let config = support::ai_fuel_config_dir(home);
     fs::create_dir_all(&config).unwrap();
-    fs::write(config.join("accounts.json"), r#"{"schema_version":1,"accounts":[],"dismissed":[{"provider":"claude","identity":"u2"}]}"#).unwrap();
+    fs::write(
+        config.join("accounts.json"),
+        r#"{"schema_version":1,"accounts":[],"dismissed":[{"provider":"claude","identity":"u2"}]}"#,
+    )
+    .unwrap();
     aifuel(home, &["account", "add", "claude"]);
     sign_in(home, "u2", "bob@example.com");
     aifuel(home, &["account", "current", "claude"]);
+    assert_eq!(profiles(home, "claude"), vec!["ann"]);
+}
+
+#[test]
+fn add_waits_for_a_legacy_lock_and_continues_after_release() {
+    let directory = TestDirectory::new("legacy-lock-wait");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    let lock = support::ai_fuel_config_dir(home).join("accounts/.lock");
+    fs::create_dir_all(lock.parent().unwrap()).unwrap();
+    fs::write(&lock, b"").unwrap();
+    let mut child = Command::new(env!("CARGO_BIN_EXE_aifuel"))
+        .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("APPDATA", home)
+        .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env_remove("CLAUDE_CONFIG_DIR")
+        .env_remove("CODEX_HOME")
+        .args(["account", "add", "claude"])
+        .spawn()
+        .unwrap();
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert!(
+        child.try_wait().unwrap().is_none(),
+        "add did not wait for legacy lock"
+    );
+    fs::remove_file(&lock).unwrap();
+    assert!(child.wait().unwrap().success());
     assert_eq!(profiles(home, "claude"), vec!["ann"]);
 }

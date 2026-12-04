@@ -174,53 +174,53 @@ impl Store {
         let started = Instant::now();
         loop {
             match FileExt::try_lock(&file) {
-                Ok(()) => {
-                    match fs::OpenOptions::new()
-                        .write(true)
-                        .create_new(true)
-                        .open(&path)
-                    {
-                        Ok(_) => {
-                            return Ok(Some(LockGuard {
-                                file,
-                                sentinel: path,
-                            }));
-                        }
-                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                            let stale = fs::metadata(&path)
-                                .and_then(|meta| meta.modified())
-                                .ok()
-                                .and_then(|time| time.elapsed().ok())
-                                .is_some_and(|age| age > LOCK_STALE);
-                            if stale {
-                                match fs::remove_file(&path) {
-                                    Ok(()) => continue,
-                                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-                                        continue;
-                                    }
-                                    Err(error) => {
-                                        return Err(format!(
-                                            "could not remove stale lock {}: {error}",
-                                            path.display()
-                                        ));
-                                    }
-                                }
-                            }
-                            if started.elapsed() >= wait {
-                                return Ok(None);
-                            }
-                            std::thread::sleep(Duration::from_millis(100));
-                        }
-                        Err(error) => {
-                            return Err(format!("could not lock {}: {error}", path.display()));
-                        }
-                    }
-                }
+                Ok(()) => break,
                 Err(TryLockError::WouldBlock) if started.elapsed() >= wait => return Ok(None),
                 Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
                 Err(TryLockError::Error(error)) => {
-                    return Err(format!("could not lock {}: {error}", path.display()));
+                    return Err(format!(
+                        "could not lock {}: {error}",
+                        advisory_path.display()
+                    ));
                 }
+            }
+        }
+        loop {
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&path)
+            {
+                Ok(_) => {
+                    return Ok(Some(LockGuard {
+                        file,
+                        sentinel: path,
+                    }));
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let stale = fs::metadata(&path)
+                        .and_then(|meta| meta.modified())
+                        .ok()
+                        .and_then(|time| time.elapsed().ok())
+                        .is_some_and(|age| age > LOCK_STALE);
+                    if stale {
+                        match fs::remove_file(&path) {
+                            Ok(()) => continue,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                            Err(error) => {
+                                return Err(format!(
+                                    "could not remove stale lock {}: {error}",
+                                    path.display()
+                                ));
+                            }
+                        }
+                    }
+                    if started.elapsed() >= wait {
+                        return Ok(None);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
+                }
+                Err(error) => return Err(format!("could not lock {}: {error}", path.display())),
             }
         }
     }
