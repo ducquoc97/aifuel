@@ -630,6 +630,25 @@ fn switch_preserves_claude_credentials_if_metadata_is_invalid() {
 }
 
 #[test]
+fn switch_preserves_claude_credentials_if_metadata_write_fails() {
+    let store = scratch();
+    write_claude_login(&store, "bob", "bob@example.com", "fake-bob");
+    let (bob, _) = snapshot_default(&store, Provider::Claude, None).unwrap();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    let credentials = store.home().join(".claude/.credentials.json");
+    let metadata = store.home().join(".claude.json");
+    let before_credentials = fs::read(&credentials).unwrap();
+    let before_metadata = fs::read(&metadata).unwrap();
+    let temp = store
+        .home()
+        .join(format!("..claude.json.aifuel-{}.tmp", std::process::id()));
+    fs::create_dir(&temp).unwrap();
+    assert!(switch(&store, Provider::Claude, &bob.id).is_err());
+    assert_eq!(fs::read(credentials).unwrap(), before_credentials);
+    assert_eq!(fs::read(metadata).unwrap(), before_metadata);
+}
+
+#[test]
 fn autosave_preserves_unregistered_profile_on_disk() {
     let store = scratch();
     write_claude_login(&store, "ann", "ann@example.com", "new-fake-token");

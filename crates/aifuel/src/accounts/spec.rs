@@ -319,11 +319,20 @@ fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
     if login.oauth_account.is_none() && !layout.identity.exists() {
         return write_private(&layout.credentials, &login.credentials);
     }
-    let mut config = if layout.identity.exists() {
-        read_json(&layout.identity)?
-    } else {
-        // A fresh profile skips Claude's first-run onboarding.
-        json!({ "hasCompletedOnboarding": true })
+    let previous = match std::fs::read(&layout.identity) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "could not read {}: {error}",
+                layout.identity.display()
+            ));
+        }
+    };
+    let mut config: Value = match &previous {
+        Some(bytes) => serde_json::from_slice(bytes)
+            .map_err(|error| format!("{} is not valid JSON: {error}", layout.identity.display()))?,
+        None => json!({ "hasCompletedOnboarding": true }),
     };
     let object = config
         .as_object_mut()
@@ -334,8 +343,21 @@ fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
         object.remove("oauthAccount");
     }
     let bytes = serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?;
-    write_private(&layout.credentials, &login.credentials)?;
-    write_private(&layout.identity, &bytes)
+    write_private(&layout.identity, &bytes)?;
+    if let Err(error) = write_private(&layout.credentials, &login.credentials) {
+        let restore = match previous {
+            Some(previous) => write_private(&layout.identity, &previous),
+            None => std::fs::remove_file(&layout.identity).map_err(|error| error.to_string()),
+        };
+        return match restore {
+            Ok(()) => Err(error),
+            Err(restore_error) => Err(format!(
+                "{error}; could not restore {}: {restore_error}",
+                layout.identity.display()
+            )),
+        };
+    }
+    Ok(())
 }
 
 fn read_codex(layout: &Layout) -> Result<Login, String> {
