@@ -6,8 +6,17 @@ use super::store::{Active, AddOutcome, Store};
 use super::{auto, ops, run, switch};
 use aifuel_core::QuotaWindow;
 
-const COMMANDS: [&str; 9] = [
-    "list", "current", "add", "import", "switch", "rename", "remove", "run", "auto",
+const COMMANDS: [&str; 10] = [
+    "list",
+    "current",
+    "add",
+    "import",
+    "switch",
+    "rename",
+    "remove",
+    "run",
+    "auto",
+    "repair-claude",
 ];
 
 pub fn run(args: &[String]) -> Result<u8, String> {
@@ -23,6 +32,12 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         Some("mv") => "rename",
         Some(command) => command,
     };
+    if command == "repair-claude" && rest.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!(
+            "Usage: aifuel account repair-claude (--default | --profile ID | --run ID) --use old|new --offline-confirmed\n\nStop Claude and every other process that can modify the chosen login before running this command. Choose old to restore the pre-switch files or new to finish the interrupted switch. The command refuses files changed outside the private journal. Journal contents are credentials; do not share them."
+        );
+        return Ok(0);
+    }
     let own_options = rest.iter().take_while(|arg| *arg != "--");
     if own_options
         .into_iter()
@@ -41,6 +56,7 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         "remove" => remove(rest),
         "run" => run::command(rest),
         "auto" => auto::command(rest),
+        "repair-claude" => repair_claude(rest),
         unknown => {
             let hint = super::resolve::closest(unknown, COMMANDS)
                 .map_or(String::new(), |near| format!("; did you mean {near:?}?"));
@@ -62,6 +78,7 @@ Usage: aifuel account list [--json]
        aifuel account remove [claude|codex|copilot] ID
        aifuel account run ID|--auto [--provider claude|codex|copilot] -- COMMAND [ARGS...]
        aifuel account auto [--threshold N] [--interval 60s] [--once]
+       aifuel account repair-claude (--default | --profile ID | --run ID) --use old|new --offline-confirmed
 
 Manage several Claude Code, Codex CLI and GitHub Copilot logins.
 list shows every account with its quota and marks the active one;
@@ -89,6 +106,74 @@ Aliases: ls = list, rm = remove, use = switch, mv = rename.";
 
 fn print_help() {
     println!("{HELP}");
+}
+
+fn repair_claude(args: &[String]) -> Result<u8, String> {
+    let usage = || {
+        "usage: aifuel account repair-claude (--default | --profile ID | --run ID) --use old|new --offline-confirmed; stop Claude and all other writers first".to_owned()
+    };
+    let (target_kind, target_id, flag, choice, offline) = match args {
+        [target, flag, choice, offline] if target == "--default" => {
+            ("default", None, flag, choice, offline)
+        }
+        [target, id, flag, choice, offline] if target == "--profile" => {
+            ("profile", Some(id), flag, choice, offline)
+        }
+        [target, id, flag, choice, offline] if target == "--run" => {
+            ("run", Some(id), flag, choice, offline)
+        }
+        _ => return Err(usage()),
+    };
+    if flag != "--use" || offline != "--offline-confirmed" {
+        return Err(usage());
+    }
+    let choice = match choice.as_str() {
+        "old" => super::spec::RepairChoice::Old,
+        "new" => super::spec::RepairChoice::New,
+        _ => return Err("choose --use old or --use new".to_owned()),
+    };
+    let store = Store::from_environment()?;
+    let spec = Provider::Claude.spec();
+    let accounts_dir = store.config_dir.join("accounts");
+    if matches!(std::fs::symlink_metadata(&accounts_dir), Err(ref e) if e.kind() == std::io::ErrorKind::NotFound) {
+        super::fsutil::create_private_dir(&accounts_dir)?;
+    }
+    require_repair_directory(&accounts_dir)?;
+    let layout = if let Some(id) = target_id {
+        let id = super::store::validate_id(id)?;
+        let dir = if target_kind == "run" {
+            if !id.starts_with("claude-")
+                || !id[7..].chars().all(|c| c.is_ascii_digit())
+                || id.len() == 7
+            {
+                return Err("run ID must be claude- followed by a process ID".to_owned());
+            }
+            let parent = accounts_dir.join("runs");
+            require_repair_directory(&parent)?;
+            parent.join(id)
+        } else {
+            require_repair_directory(&accounts_dir.join("claude"))?;
+            store.profile_dir(Provider::Claude, &id)
+        };
+        require_repair_directory(&dir)?;
+        spec.profile_layout(&dir)
+    } else {
+        require_repair_directory(&store.home().join(".claude"))?;
+        spec.default_layout(store.home())
+    };
+    let _lock = store.lock()?;
+    super::spec::repair_claude_write(&layout, choice)?;
+    println!("Claude login repaired. You may restart Claude.");
+    Ok(0)
+}
+
+fn require_repair_directory(path: &std::path::Path) -> Result<(), String> {
+    let metadata = std::fs::symlink_metadata(path)
+        .map_err(|error| format!("could not inspect {}: {error}", path.display()))?;
+    if metadata.file_type().is_symlink() || !metadata.is_dir() {
+        return Err(format!("{} is not a regular directory", path.display()));
+    }
+    Ok(())
 }
 
 fn list(args: &[String]) -> Result<u8, String> {

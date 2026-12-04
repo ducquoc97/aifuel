@@ -579,7 +579,7 @@ fn add_waits_for_a_legacy_lock_and_continues_after_release() {
 }
 
 #[test]
-fn switch_recovers_interrupted_claude_write_before_reporting_previous_account() {
+fn switch_refuses_interrupted_claude_write_and_preserves_credentials() {
     let directory = TestDirectory::new("account-cli-switch-recover");
     let home = directory.path();
     sign_in(home, "ub", "bob@example.com");
@@ -597,13 +597,10 @@ fn switch_recovers_interrupted_claude_write_before_reporting_previous_account() 
     fs::write(&marker, serde_json::to_vec(&journal).unwrap()).unwrap();
     fs::write(&identity, &new_identity).unwrap();
     let output = run(home, &["account", "switch", "claude", "bob"]);
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    assert_eq!(fs::read(&credentials).unwrap(), new_credentials);
-    assert!(!marker.exists());
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot recover"));
+    assert_eq!(fs::read(&credentials).unwrap(), old_credentials);
+    assert!(marker.exists());
 }
 
 #[test]
@@ -627,3 +624,6 @@ fn switch_refuses_profile_with_different_identity_and_preserves_default() {
     assert!(String::from_utf8_lossy(&output.stderr).contains("profile does not match"));
     assert_eq!(fs::read(credentials).unwrap(), previous);
 }
+
+#[path = "account_cli/repair.rs"]
+mod repair;

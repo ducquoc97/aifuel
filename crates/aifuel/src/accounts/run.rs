@@ -566,7 +566,14 @@ impl<'a> Session<'a> {
 }
 
 fn same_login(a: &super::spec::Login, b: &super::spec::Login) -> bool {
-    a.identity == b.identity && a.credentials == b.credentials && a.oauth_account == b.oauth_account
+    let credentials_match = match (
+        serde_json::from_slice::<serde_json::Value>(&a.credentials),
+        serde_json::from_slice::<serde_json::Value>(&b.credentials),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    a.identity == b.identity && credentials_match && a.oauth_account == b.oauth_account
 }
 
 /// SIGTERM the whole process tree first so the harness can restore the

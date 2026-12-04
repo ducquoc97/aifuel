@@ -29,8 +29,10 @@ fn interrupted_claude_switch_cannot_overwrite_target_on_retry() {
     assert!(result.saved.is_empty());
 }
 
+#[cfg(unix)]
 #[test]
 fn switch_preserves_claude_credentials_if_metadata_write_fails() {
+    use std::os::unix::fs::PermissionsExt;
     let store = scratch();
     write_claude_login(&store, "bob", "bob@example.com", "fake-bob");
     let (bob, _) = snapshot_default(&store, Provider::Claude, None).unwrap();
@@ -39,11 +41,11 @@ fn switch_preserves_claude_credentials_if_metadata_write_fails() {
     let metadata = store.home().join(".claude.json");
     let before_credentials = fs::read(&credentials).unwrap();
     let before_metadata = fs::read(&metadata).unwrap();
-    let temp = store
-        .home()
-        .join(format!("..claude.json.aifuel-{}.tmp", std::process::id()));
-    fs::create_dir(&temp).unwrap();
-    assert!(switch(&store, Provider::Claude, &bob.id).is_err());
+    let original_permissions = fs::metadata(store.home()).unwrap().permissions();
+    fs::set_permissions(store.home(), fs::Permissions::from_mode(0o500)).unwrap();
+    let result = switch(&store, Provider::Claude, &bob.id);
+    fs::set_permissions(store.home(), original_permissions).unwrap();
+    assert!(result.is_err());
     assert_eq!(fs::read(credentials).unwrap(), before_credentials);
     assert_eq!(fs::read(metadata).unwrap(), before_metadata);
 }
@@ -177,7 +179,7 @@ fn bare_account_prints_help_with_list_first_instead_of_listing() {
 }
 
 #[test]
-fn interrupted_claude_write_recovers_and_rejects_external_changes() {
+fn interrupted_claude_write_requires_manual_repair_and_preserves_files() {
     let store = scratch();
     let layout = Provider::Claude.spec().default_layout(store.home());
     fs::create_dir_all(layout.credentials.parent().unwrap()).unwrap();
@@ -191,29 +193,15 @@ fn interrupted_claude_write_recovers_and_rejects_external_changes() {
     fs::write(&layout.credentials, &old_credentials).unwrap();
     fs::write(&marker, serde_json::to_vec(&journal).unwrap()).unwrap();
     fs::write(&layout.identity, &new_identity).unwrap();
-    #[cfg(unix)]
-    let identity_inode = {
-        use std::os::unix::fs::MetadataExt;
-        fs::metadata(&layout.identity).unwrap().ino()
-    };
     let _lock = store.lock().unwrap();
-    super::super::spec::recover_claude_write(&layout).unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::MetadataExt;
-        assert_eq!(
-            fs::metadata(&layout.identity).unwrap().ino(),
-            identity_inode
-        );
-    }
+    let error = super::super::spec::recover_claude_write(&layout).unwrap_err();
+    assert!(error.contains("cannot recover"));
     assert_eq!(fs::read(&layout.identity).unwrap(), new_identity);
-    assert_eq!(fs::read(&layout.credentials).unwrap(), new_credentials);
-    assert!(!marker.exists());
-    super::super::spec::recover_claude_write(&layout).unwrap();
-    fs::write(&marker, serde_json::to_vec(&journal).unwrap()).unwrap();
-    fs::write(&layout.credentials, b"external change").unwrap();
+    assert_eq!(fs::read(&layout.credentials).unwrap(), old_credentials);
+    assert!(marker.exists());
+    fs::write(&layout.credentials, &new_credentials).unwrap();
     assert!(super::super::spec::recover_claude_write(&layout).is_err());
-    assert_eq!(fs::read(&layout.credentials).unwrap(), b"external change");
+    assert_eq!(fs::read(&layout.credentials).unwrap(), new_credentials);
     assert!(marker.exists());
 }
 
@@ -241,7 +229,7 @@ fn unrelated_accounts_and_removal_ignore_a_damaged_claude_journal() {
 }
 
 #[test]
-fn run_recovers_pending_switch_and_refuses_default_account() {
+fn run_refuses_pending_switch_without_changing_credentials() {
     let store = scratch();
     write_claude_login(&store, "bob", "bob@example.com", "fake-bob");
     let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
@@ -265,8 +253,8 @@ fn run_recovers_pending_switch_and_refuses_default_account() {
     let error = rt
         .block_on(choose(&store, Provider::Claude, Some(&bob.id)))
         .unwrap_err();
-    assert!(error.contains("default claude login"));
-    assert_eq!(fs::read(&layout.credentials).unwrap(), bob_credentials);
+    assert!(error.contains("cannot recover"));
+    assert_eq!(fs::read(&layout.credentials).unwrap(), ann_credentials);
 }
 
 #[test]
@@ -501,4 +489,29 @@ fn run_does_not_overwrite_newer_profile_and_retains_conflicting_scratch() {
     assert!(error.contains("session data retained"));
     assert_eq!(read(profile)["tokens"]["access_token"], "fake-new-profile");
     assert_eq!(read(scratch)["tokens"]["access_token"], "fake-new-scratch");
+}
+
+#[test]
+fn run_accepts_formatting_only_profile_change_before_token_refresh() {
+    let store = scratch();
+    let source = store.home().join("format-auth.json");
+    let mut original: Value = serde_json::from_str(&codex_auth(
+        "bob",
+        "bob@example.com",
+        "workspace",
+        "fake-old",
+    ))
+    .unwrap();
+    original["unknownField"] = json!({"mustRemainVisibleToConflictDetection": true});
+    fs::write(&source, serde_json::to_vec(&original).unwrap()).unwrap();
+    let (account, _) = import_file(&store, Provider::Codex, &source, Some("bob")).unwrap();
+    let session = Session::start(&store, account, 90.0, Duration::from_secs(60)).unwrap();
+    let profile = store.profile_dir(Provider::Codex, "bob").join("auth.json");
+    let scratch = store.run_dir(Provider::Codex).join("auth.json");
+    fs::write(&profile, serde_json::to_vec_pretty(&original).unwrap()).unwrap();
+    let mut refreshed = original.clone();
+    refreshed["tokens"]["access_token"] = json!("fake-rotated");
+    fs::write(&scratch, serde_json::to_vec(&refreshed).unwrap()).unwrap();
+    session.finish().unwrap();
+    assert_eq!(read(profile), refreshed);
 }
