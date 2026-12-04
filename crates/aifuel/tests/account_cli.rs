@@ -171,6 +171,31 @@ fn profiles(home: &Path, provider: &str) -> Vec<String> {
 }
 
 #[test]
+fn autosave_reports_storage_failure_but_skips_a_busy_lock() {
+    let directory = TestDirectory::new("account-autosave-lock");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    let accounts = home.join(".config/aifuel/accounts");
+    fs::create_dir_all(&accounts).unwrap();
+    fs::write(accounts.join(".lock"), "held").unwrap();
+
+    let busy = run(home, &["account", "current", "claude"]);
+    assert!(busy.status.success());
+    assert!(String::from_utf8_lossy(&busy.stderr).is_empty());
+
+    fs::remove_file(accounts.join(".lock")).unwrap();
+    fs::remove_dir(&accounts).unwrap();
+    fs::write(&accounts, "not a directory").unwrap();
+    let failure = run(home, &["account", "current", "claude"]);
+    assert!(failure.status.success());
+    let error = String::from_utf8_lossy(&failure.stderr);
+    assert!(
+        error.contains("could not save the current claude login"),
+        "{error}"
+    );
+}
+
+#[test]
 fn listing_saves_an_unsaved_claude_login_once() {
     let directory = TestDirectory::new("account-autosave-claude");
     let home = directory.path();
@@ -247,20 +272,32 @@ fn a_failed_autosave_warns_and_the_list_still_prints() {
 }
 
 #[test]
-fn the_active_account_cannot_be_removed_and_stays_saved() {
+fn removing_an_active_account_does_not_autosave_it_again() {
     let directory = TestDirectory::new("account-autosave-remove-active");
     let home = directory.path();
     sign_in(home, "u1", "ann@example.com");
     aifuel(home, &["account", "list"]);
 
-    let refused = run(home, &["account", "remove", "claude", "ann"]);
-    assert!(!refused.status.success());
-    assert!(String::from_utf8_lossy(&refused.stderr).contains("active"));
+    let credentials = fs::read(home.join(".claude/.credentials.json")).unwrap();
+    aifuel(home, &["account", "remove", "claude", "ann"]);
+    let current = aifuel(home, &["account", "current", "claude"]);
+    assert!(current.contains("not saved"), "{current}");
+    aifuel(home, &["account", "list"]);
+    assert!(profiles(home, "claude").is_empty());
+    assert_eq!(
+        fs::read(home.join(".claude/.credentials.json")).unwrap(),
+        credentials
+    );
+
+    aifuel(home, &["account", "add", "claude"]);
     assert_eq!(profiles(home, "claude"), ["ann"]);
 
     sign_in(home, "u2", "bob@example.com");
     aifuel(home, &["account", "list"]);
     aifuel(home, &["account", "remove", "claude", "ann"]);
+    aifuel(home, &["account", "list"]);
+    assert_eq!(profiles(home, "claude"), ["bob"]);
+    sign_in(home, "u1", "ann@example.com");
     aifuel(home, &["account", "list"]);
     assert_eq!(profiles(home, "claude"), ["bob"]);
 }

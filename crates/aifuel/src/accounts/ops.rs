@@ -56,11 +56,14 @@ fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>,
     if !matches!(store.active_state(provider)?, Active::Unsaved(_)) {
         return Ok(None);
     }
-    let Ok(_lock) = store.lock_for(Duration::ZERO) else {
+    let Some(_lock) = store.lock_within(Duration::ZERO)? else {
         return Ok(None);
     };
     let spec = provider.spec();
     let login = spec.read_login(&spec.default_layout(store.home()))?;
+    if store.is_dismissed(provider, &login.identity)? {
+        return Ok(None);
+    }
     // add_login dedupes by identity, so a concurrent save is only refreshed.
     let (account, outcome) = store.add_login(provider, &login, None)?;
     Ok((outcome == AddOutcome::Added).then_some(account))

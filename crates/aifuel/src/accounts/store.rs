@@ -45,6 +45,14 @@ pub struct Index {
     pub accounts: Vec<Account>,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dismissed: Vec<Dismissed>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Dismissed {
+    provider: Provider,
+    identity: String,
 }
 
 impl Default for Index {
@@ -53,6 +61,7 @@ impl Default for Index {
             schema_version: SCHEMA_VERSION,
             accounts: Vec::new(),
             settings: Settings::default(),
+            dismissed: Vec::new(),
         }
     }
 }
@@ -128,12 +137,21 @@ impl Store {
 
     /// Serialize every mutation across CLI, auto-switcher and dashboard.
     pub fn lock(&self) -> Result<LockGuard, String> {
-        self.lock_for(LOCK_WAIT)
+        self.lock_within(LOCK_WAIT)?.ok_or_else(|| {
+            format!(
+                "another aifuel account operation holds {}; retry shortly",
+                self.lock_path().display()
+            )
+        })
     }
 
-    /// Like `lock`, but gives up after `wait`. Read paths use a zero wait so
-    /// they never stall behind another operation.
-    pub fn lock_for(&self, wait: Duration) -> Result<LockGuard, String> {
+    fn lock_path(&self) -> PathBuf {
+        self.config_dir.join("accounts/.lock")
+    }
+
+    /// Like `lock`, but `None` when another operation still holds it after
+    /// `wait`. Read paths use a zero wait so they never stall behind one.
+    pub fn lock_within(&self, wait: Duration) -> Result<Option<LockGuard>, String> {
         let dir = self.config_dir.join("accounts");
         create_private_dir(&dir)?;
         let path = dir.join(".lock");
@@ -144,7 +162,7 @@ impl Store {
                 .create_new(true)
                 .open(&path)
             {
-                Ok(_) => return Ok(LockGuard(path)),
+                Ok(_) => return Ok(Some(LockGuard(path))),
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     let stale = fs::metadata(&path)
                         .and_then(|meta| meta.modified())
@@ -154,10 +172,7 @@ impl Store {
                     if stale {
                         let _ = fs::remove_file(&path);
                     } else if started.elapsed() > wait {
-                        return Err(format!(
-                            "another aifuel account operation holds {}; retry shortly",
-                            path.display()
-                        ));
+                        return Ok(None);
                     } else {
                         std::thread::sleep(Duration::from_millis(100));
                     }
@@ -228,6 +243,14 @@ impl Store {
         spec.read_login(&spec.profile_layout(&self.profile_dir(account.provider, &account.id)))
     }
 
+    pub(super) fn is_dismissed(&self, provider: Provider, identity: &str) -> Result<bool, String> {
+        Ok(self
+            .load()?
+            .dismissed
+            .iter()
+            .any(|entry| entry.provider == provider && entry.identity == identity))
+    }
+
     /// Register `login`, or refresh the stored snapshot when the same
     /// identity is already registered. The caller holds the lock.
     pub fn add_login(
@@ -237,6 +260,9 @@ impl Store {
         requested_id: Option<&str>,
     ) -> Result<(Account, AddOutcome), String> {
         let mut index = self.load()?;
+        index
+            .dismissed
+            .retain(|entry| entry.provider != provider || entry.identity != login.identity);
         let existing = index
             .accounts
             .iter()
@@ -295,12 +321,6 @@ impl Store {
     /// symlinks, so the harness's real data is never touched.
     pub fn remove(&self, provider: Provider, id: &str) -> Result<Account, String> {
         let id = self.find(provider, id)?.id;
-        if matches!(self.active_state(provider)?, Active::Saved(active) if active.id == id) {
-            return Err(format!(
-                "{id} is the active {} login; switch to another account first, or sign out",
-                provider.as_str()
-            ));
-        }
         let mut index = self.load()?;
         let position = index
             .accounts
@@ -308,6 +328,16 @@ impl Store {
             .position(|account| account.provider == provider && account.id == id)
             .expect("found account is in the index");
         let account = index.accounts.remove(position);
+        if !index
+            .dismissed
+            .iter()
+            .any(|entry| entry.provider == provider && entry.identity == account.identity)
+        {
+            index.dismissed.push(Dismissed {
+                provider,
+                identity: account.identity.clone(),
+            });
+        }
         self.save(&index)?;
         let dir = self.profile_dir(provider, &id);
         if dir.exists() {
