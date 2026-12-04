@@ -2,11 +2,12 @@
 
 use super::fsutil::write_private;
 use super::spec::Provider;
-use super::store::{Account, Store};
+use super::store::{Account, Active, Store};
 use std::fs;
 
 pub struct SwitchReport {
     pub target: Account,
+    pub before: Active,
     /// The registered account that was active before, if any.
     pub previous: Option<Account>,
     pub already_active: bool,
@@ -22,6 +23,15 @@ pub struct SwitchReport {
 /// harness may have refreshed (rotated) its tokens while it was the default;
 /// the profile must hold the latest grant or the account would be locked out.
 pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
+    switch_checked(store, provider, id, None)
+}
+
+pub(super) fn switch_checked(
+    store: &Store,
+    provider: Provider,
+    id: &str,
+    expected_identity: Option<&str>,
+) -> Result<SwitchReport, String> {
     #[cfg(target_os = "linux")]
     let _gate = if provider == Provider::Codex {
         Some(super::codex_daemon::switch_lock(store)?)
@@ -34,7 +44,7 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
     if provider == Provider::Codex {
         super::codex_daemon::preflight(store, id)?;
     }
-    let mut report = match switch_locked(store, provider, id) {
+    let mut report = match switch_locked(store, provider, id, expected_identity) {
         Ok(report) => report,
         Err(error) => {
             #[cfg(target_os = "linux")]
@@ -55,7 +65,12 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
                     && !error.contains("UNCERTAIN:")
                 {
                     if let Some(previous) = &report.previous {
-                        return match switch_locked(store, provider, &previous.id) {
+                        return match switch_locked(
+                            store,
+                            provider,
+                            &previous.id,
+                            Some(&previous.identity),
+                        ) {
                             Ok(_) => Err(format!(
                                 "{error}; default account restored to {}",
                                 previous.id
@@ -75,16 +90,61 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
     Ok(report)
 }
 
-fn switch_locked(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
+fn switch_locked(
+    store: &Store,
+    provider: Provider,
+    id: &str,
+    expected_identity: Option<&str>,
+) -> Result<SwitchReport, String> {
     let _lock = store.lock()?;
     let target = store.find(provider, id)?;
-    let target_login = store.read_profile(&target)?;
+    if expected_identity.is_some_and(|identity| identity != target.identity) {
+        return Err("the selected account changed; select it again".to_owned());
+    }
     let spec = provider.spec();
     let layout = spec.default_layout(store.home());
+    if provider == Provider::Claude {
+        super::spec::recover_claude_write(&layout)?;
+        super::spec::recover_claude_write(
+            &spec.profile_layout(&store.profile_dir(provider, &target.id)),
+        )?;
+    }
+    let target_login = store.read_profile(&target)?;
+    if target_login.identity != target.identity {
+        return Err(
+            "the selected account's profile does not match its identity; nothing was changed"
+                .to_owned(),
+        );
+    }
+    let before = store.active_state(provider)?;
 
     let mut previous = None;
     let mut saved = None;
-    if let Ok(current) = spec.read_login(&layout) {
+    let current = match spec.read_login(&layout) {
+        Ok(login) => Some(login),
+        Err(error) => match layout.credentials.try_exists() {
+            Ok(false) => None,
+            Ok(true)
+                if provider == Provider::Copilot
+                    && super::copilot::signed_out_config(&layout.credentials) =>
+            {
+                None
+            }
+            Ok(true) => {
+                return Err(format!(
+                    "could not safely read the current {} login: {error}; nothing was changed",
+                    provider.as_str()
+                ));
+            }
+            Err(check_error) => {
+                return Err(format!(
+                    "could not check current {} credentials: {check_error}; nothing was changed",
+                    provider.as_str()
+                ));
+            }
+        },
+    };
+    if let Some(current) = current {
         previous =
             store.load()?.accounts.into_iter().find(|account| {
                 account.provider == provider && account.identity == current.identity
@@ -105,6 +165,7 @@ fn switch_locked(store: &Store, provider: Provider, id: &str) -> Result<SwitchRe
             if account.id == target.id {
                 return Ok(SwitchReport {
                     target,
+                    before,
                     previous,
                     already_active: true,
                     saved,
@@ -128,6 +189,7 @@ fn switch_locked(store: &Store, provider: Provider, id: &str) -> Result<SwitchRe
     spec.write_login(&layout, &target_login)?;
     Ok(SwitchReport {
         target,
+        before,
         previous,
         already_active: false,
         saved,

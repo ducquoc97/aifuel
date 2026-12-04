@@ -262,12 +262,168 @@ impl Spec {
 }
 
 fn read_claude(layout: &Layout) -> Result<Login, String> {
+    check_claude_write(layout)?;
     let credentials = std::fs::read(&layout.credentials)
         .map_err(|error| format!("could not read {}: {error}", layout.credentials.display()))?;
     let account = read_json(&layout.identity)
         .ok()
         .and_then(|config| config.get("oauthAccount").cloned());
     claude_login(credentials, account, &layout.credentials)
+}
+
+fn claude_write_marker(layout: &Layout) -> PathBuf {
+    layout.credentials.with_extension("json.aifuel-pending")
+}
+
+pub(super) fn claude_write_pending(layout: &Layout) -> Result<bool, String> {
+    let marker = claude_write_marker(layout);
+    match std::fs::symlink_metadata(&marker) {
+        Ok(_) => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("could not check {}: {error}", marker.display())),
+    }
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+struct ClaudeWriteJournal {
+    #[serde(deserialize_with = "required_optional_bytes")]
+    old_identity: Option<Vec<u8>>,
+    #[serde(deserialize_with = "required_optional_bytes")]
+    old_credentials: Option<Vec<u8>>,
+    new_identity: Vec<u8>,
+    new_credentials: Vec<u8>,
+}
+
+fn required_optional_bytes<'de, D>(deserializer: D) -> Result<Option<Vec<u8>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    Option::<Vec<u8>>::deserialize(deserializer)
+}
+
+fn read_optional(path: &Path) -> Result<Option<Vec<u8>>, String> {
+    match std::fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(format!("could not read {}: {error}", path.display())),
+    }
+}
+
+/// Refuse to infer identity from a potentially interrupted account write.
+pub(super) fn recover_claude_write(layout: &Layout) -> Result<(), String> {
+    let marker = claude_write_marker(layout);
+    if claude_write_pending(layout)? {
+        return Err(format!(
+            "cannot recover interrupted Claude account write automatically; stop Claude and all other writers, then run `aifuel account repair-claude --help`. The private journal is at {}",
+            marker.display()
+        ));
+    }
+    Ok(())
+}
+
+pub(super) enum RepairChoice {
+    Old,
+    New,
+}
+
+/// Caller holds the account lock and has stopped Claude and all other writers.
+pub(super) fn repair_claude_write(layout: &Layout, choice: RepairChoice) -> Result<(), String> {
+    let marker = claude_write_marker(layout);
+    fn read_repair_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
+        match std::fs::symlink_metadata(path) {
+            Ok(metadata) if metadata.file_type().is_symlink() || !metadata.is_file() => {
+                Err(format!("{} is not a regular file; journal preserved", path.display()))
+            }
+            Ok(_) => read_optional(path),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(error) => Err(format!("could not inspect {}: {error}", path.display())),
+        }
+    }
+    let bytes = read_repair_file(&marker)?
+        .ok_or_else(|| format!("no pending Claude journal at {}", marker.display()))?;
+    let journal: ClaudeWriteJournal = serde_json::from_slice(&bytes).map_err(|_| {
+        format!(
+            "invalid private journal at {}; preserve it for manual recovery",
+            marker.display()
+        )
+    })?;
+    let current_identity = read_repair_file(&layout.identity)?;
+    let current_credentials = read_repair_file(&layout.credentials)?;
+    if (current_identity != journal.old_identity
+        && current_identity.as_ref() != Some(&journal.new_identity))
+        || (current_credentials != journal.old_credentials
+            && current_credentials.as_ref() != Some(&journal.new_credentials))
+    {
+        return Err(format!(
+            "Claude files changed outside this journal; no files changed. Preserve {} for manual recovery",
+            marker.display()
+        ));
+    }
+    let (identity, credentials) = match choice {
+        RepairChoice::Old => (journal.old_identity, journal.old_credentials),
+        RepairChoice::New => (Some(journal.new_identity), Some(journal.new_credentials)),
+    };
+    let account = match &identity {
+        Some(bytes) => {
+            let config: Value = serde_json::from_slice(bytes)
+                .map_err(|_| "chosen Claude identity metadata is invalid; journal preserved")?;
+            if !config.is_object() {
+                return Err("chosen Claude identity metadata is invalid; journal preserved".to_owned());
+            }
+            config.get("oauthAccount").cloned()
+        }
+        None => None,
+    };
+    if let Some(credentials) = &credentials {
+        let parsed: Value = serde_json::from_slice(credentials)
+            .map_err(|_| "chosen Claude credential is invalid; journal preserved")?;
+        let oauth = parsed.get("claudeAiOauth").and_then(Value::as_object)
+            .ok_or("chosen Claude credential is invalid; journal preserved")?;
+        if !["accessToken", "refreshToken"].iter().any(|key| oauth.get(*key).and_then(Value::as_str).is_some_and(|v| !v.trim().is_empty())) {
+            return Err("chosen Claude credential has no usable token; journal preserved".to_owned());
+        }
+        claude_login(credentials.clone(), account, &layout.credentials)
+            .map_err(|_| "chosen Claude login is invalid; journal preserved")?;
+    }
+    fn install(
+        path: &Path,
+        before: &Option<Vec<u8>>,
+        chosen: &Option<Vec<u8>>,
+    ) -> Result<(), String> {
+        if before == chosen {
+            return Ok(());
+        }
+        if read_repair_file(path)? != *before {
+            return Err(format!(
+                "{} changed while repairing; journal preserved",
+                path.display()
+            ));
+        }
+        match chosen {
+            Some(bytes) => write_private(path, bytes),
+            None => match std::fs::remove_file(path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(error) => Err(format!(
+                    "could not remove {}: {error}; journal preserved",
+                    path.display()
+                )),
+            },
+        }
+    }
+    install(&layout.identity, &current_identity, &identity)?;
+    install(&layout.credentials, &current_credentials, &credentials)?;
+    if read_repair_file(&layout.identity)? != identity
+        || read_repair_file(&layout.credentials)? != credentials
+    {
+        return Err("Claude files changed while repairing; journal preserved".to_owned());
+    }
+    std::fs::remove_file(&marker)
+        .map_err(|error| format!("could not clear {}: {error}", marker.display()))
+}
+
+fn check_claude_write(layout: &Layout) -> Result<(), String> {
+    recover_claude_write(layout)
 }
 
 /// A Claude login from its credential file bytes and, when known, the
@@ -286,8 +442,18 @@ pub fn claude_login(
         value
             .and_then(|object| object.get(key))
             .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
     };
+    if let (Some(metadata_id), Some(token_id)) = (
+        text(account.as_ref(), "accountUuid"),
+        text(Some(oauth), "accountUuid"),
+    ) && metadata_id != token_id
+    {
+        return Err(
+            "Claude account metadata does not match the active login credential".to_owned(),
+        );
+    }
     let identity = text(account.as_ref(), "accountUuid")
         .or_else(|| text(Some(oauth), "accountUuid"))
         .ok_or_else(|| {
@@ -306,22 +472,66 @@ pub fn claude_login(
 /// Patch only `oauthAccount`: Claude rewrites the rest of `.claude.json`
 /// constantly, so everything else is carried over untouched.
 fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
-    write_private(&layout.credentials, &login.credentials)?;
-    let Some(account) = &login.oauth_account else {
-        return Ok(());
+    check_claude_write(layout)?;
+    if login.oauth_account.is_none() && !layout.identity.exists() {
+        return write_private(&layout.credentials, &login.credentials);
+    }
+    let previous = match std::fs::read(&layout.identity) {
+        Ok(bytes) => Some(bytes),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => {
+            return Err(format!(
+                "could not read {}: {error}",
+                layout.identity.display()
+            ));
+        }
     };
-    let mut config = if layout.identity.exists() {
-        read_json(&layout.identity)?
-    } else {
-        // A fresh profile skips Claude's first-run onboarding.
-        json!({ "hasCompletedOnboarding": true })
+    let mut config: Value = match &previous {
+        Some(bytes) => serde_json::from_slice(bytes)
+            .map_err(|error| format!("{} is not valid JSON: {error}", layout.identity.display()))?,
+        None => json!({ "hasCompletedOnboarding": true }),
     };
-    config
+    let object = config
         .as_object_mut()
-        .ok_or_else(|| format!("{} is not a JSON object", layout.identity.display()))?
-        .insert("oauthAccount".to_owned(), account.clone());
+        .ok_or_else(|| format!("{} is not a JSON object", layout.identity.display()))?;
+    if let Some(account) = &login.oauth_account {
+        object.insert("oauthAccount".to_owned(), account.clone());
+    } else {
+        object.remove("oauthAccount");
+    }
     let bytes = serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?;
-    write_private(&layout.identity, &bytes)
+    let marker = claude_write_marker(layout);
+    let journal = ClaudeWriteJournal {
+        old_identity: previous.clone(),
+        old_credentials: read_optional(&layout.credentials)?,
+        new_identity: bytes.clone(),
+        new_credentials: login.credentials.clone(),
+    };
+    let journal_bytes = serde_json::to_vec(&journal).map_err(|error| error.to_string())?;
+    write_private(&marker, &journal_bytes)?;
+    if let Err(error) = write_private(&layout.identity, &bytes) {
+        let _ = std::fs::remove_file(&marker);
+        return Err(error);
+    }
+    if let Err(error) = write_private(&layout.credentials, &login.credentials) {
+        let restore = match previous {
+            Some(previous) => write_private(&layout.identity, &previous),
+            None => std::fs::remove_file(&layout.identity).map_err(|error| error.to_string()),
+        };
+        return match restore {
+            Ok(()) => {
+                let _ = std::fs::remove_file(&marker);
+                Err(error)
+            }
+            Err(restore_error) => Err(format!(
+                "{error}; could not restore {}: {restore_error}",
+                layout.identity.display()
+            )),
+        };
+    }
+    std::fs::remove_file(&marker)
+        .map_err(|error| format!("could not clear {}: {error}", marker.display()))?;
+    Ok(())
 }
 
 fn read_codex(layout: &Layout) -> Result<Login, String> {
@@ -333,6 +543,18 @@ fn read_codex(layout: &Layout) -> Result<Login, String> {
             layout.credentials.display()
         )
     })?;
+    if parsed
+        .get("auth_mode")
+        .is_some_and(|mode| !mode.is_null() && mode.as_str() != Some("chatgpt"))
+        || parsed
+            .get("OPENAI_API_KEY")
+            .is_some_and(|key| !key.is_null())
+    {
+        return Err(format!(
+            "{} is not an unambiguous ChatGPT login",
+            layout.credentials.display()
+        ));
+    }
     let tokens = parsed
         .get("tokens")
         .filter(|tokens| tokens.is_object())
@@ -351,8 +573,12 @@ fn read_codex(layout: &Layout) -> Result<Login, String> {
             .as_ref()
             .and_then(|claims| claims.get(key))
             .and_then(Value::as_str)
+            .filter(|value| !value.trim().is_empty())
     };
-    let account_id = tokens.get("account_id").and_then(Value::as_str);
+    let account_id = tokens
+        .get("account_id")
+        .and_then(Value::as_str)
+        .filter(|value| !value.trim().is_empty());
     // The workspace id alone is shared by every member of a team plan, so
     // the user id distinguishes people inside it.
     let identity = match (claim("sub"), account_id) {

@@ -112,7 +112,10 @@ export default function Accounts() {
     );
 
   const remove = (a: AccountView) => {
-    if (!window.confirm(`Remove ${a.label} from aifuel? The login itself stays in its CLI.`)) return;
+    const retained = a.provider === "codex"
+      ? "Codex logins, including any managed login, remain on disk."
+      : "The login itself stays in its CLI.";
+    if (!window.confirm(`Remove ${a.label} from aifuel? ${retained}`)) return;
     mutate("/api/accounts/remove", { provider: a.provider, id: a.id }, () => `Removed ${a.label}.`);
   };
 

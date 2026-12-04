@@ -16,6 +16,7 @@ use super::quota::{candidates, collect_usage, collect_views, monitoring, pick_be
 use super::spec::{Provider, Spec};
 use super::store::{Account, Store};
 use aifuel_providers::ProviderMonitoring;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
@@ -28,6 +29,7 @@ const EXHAUSTED_REMAINING: f64 = 0.5;
 const MAX_RELAUNCHES: u32 = 5;
 const TERMINATE_GRACE: Duration = Duration::from_secs(5);
 const SESSION_PROBE: Duration = Duration::from_secs(2);
+const SESSION_IS_DEFAULT: &str = "the session account is now the default login; stop the default session before reconciling these credentials";
 
 pub(super) struct Request {
     id: Option<String>,
@@ -65,8 +67,13 @@ pub fn command(args: &[String]) -> Result<u8, String> {
     };
     let mut session = Session::start(&store, current, threshold, request.interval)?;
     let result = runtime.block_on(session.supervise(&request.command));
-    session.finish();
-    result
+    let finish = session.finish();
+    match (result, finish) {
+        (Ok(code), Ok(())) => Ok(code),
+        (Err(error), Ok(())) => Err(error),
+        (Ok(_), Err(error)) => Err(error),
+        (Err(error), Err(finish_error)) => Err(format!("{error}; {finish_error}")),
+    }
 }
 
 pub(super) fn parse(args: &[String]) -> Result<Request, String> {
@@ -135,32 +142,98 @@ pub(super) async fn choose(
     provider: Provider,
     id: Option<&str>,
 ) -> Result<Account, String> {
-    let default = store.active(provider)?;
     let account = match id {
         Some(id) => store.find(provider, id)?,
         None => {
             let views = collect_views(store, Some(provider), false).await?;
             let best = pick_best(&candidates(&views, provider, false))
-                .map(|best| best.id.clone())
+                .map(|best| (best.id.clone(), best.identity.clone()))
                 .ok_or_else(|| {
                     format!(
                         "no non-default {} account with usable quota",
                         provider.as_str()
                     )
                 })?;
-            store.find(provider, &best)?
+            let account = store.find(provider, &best.0)?;
+            if account.identity != best.1 {
+                return Err("the selected account changed; select it again".to_owned());
+            }
+            account
         }
     };
-    if default.is_some_and(|active| active.id == account.id) {
+    let _lock = store.lock()?;
+    if store.find(provider, &account.id)?.identity != account.identity {
+        return Err("the selected account changed; select it again".to_owned());
+    }
+    ensure_not_default(store, &account)?;
+    Ok(account)
+}
+
+// The caller holds the account lock while this validates the default login.
+fn ensure_not_default(store: &Store, account: &Account) -> Result<(), String> {
+    if is_default(store, account)? {
         return Err(format!(
             "{} is the default {} login: a second session would race it on the rotating refresh token. \
              Run the plain command, or `aifuel account switch {} <other>` first.",
             account.label,
-            provider.as_str(),
-            provider.as_str()
+            account.provider.as_str(),
+            account.provider.as_str()
         ));
     }
-    Ok(account)
+    Ok(())
+}
+
+fn is_default(store: &Store, account: &Account) -> Result<bool, String> {
+    let provider = account.provider;
+    let spec = provider.spec();
+    let layout = spec.default_layout(store.home());
+    if provider == Provider::Claude {
+        super::spec::recover_claude_write(&layout)?;
+    }
+    let current = match spec.read_login(&layout) {
+        Ok(login) => Some(login),
+        Err(error) => match layout.credentials.try_exists() {
+            Ok(false) => None,
+            Ok(true)
+                if provider == Provider::Copilot
+                    && super::copilot::signed_out_config(&layout.credentials) =>
+            {
+                None
+            }
+            Ok(true) if provider == Provider::Codex && codex_api_key_only(&layout.credentials) => {
+                None
+            }
+            Ok(true) => {
+                return Err(format!(
+                    "cannot safely determine the default {} login: {error}",
+                    provider.as_str()
+                ));
+            }
+            Err(error) => {
+                return Err(format!(
+                    "could not check {}: {error}",
+                    layout.credentials.display()
+                ));
+            }
+        },
+    };
+    Ok(current.is_some_and(|login| login.identity == account.identity))
+}
+
+fn codex_api_key_only(path: &Path) -> bool {
+    let Ok(config) = super::fsutil::read_json(path) else {
+        return false;
+    };
+    let mode = config.get("auth_mode");
+    let valid_mode = mode.is_none_or(|mode| mode.is_null() || mode.as_str() == Some("apikey"));
+    let key = config
+        .get("OPENAI_API_KEY")
+        .and_then(serde_json::Value::as_str)
+        .is_some_and(|key| !key.trim().is_empty());
+    let no_tokens = config.get("tokens").is_none_or(|tokens| {
+        tokens.is_null() || tokens.as_object().is_some_and(|tokens| tokens.is_empty())
+    });
+    valid_mode && key && no_tokens
 }
 
 pub(super) struct Session<'a> {
@@ -172,6 +245,7 @@ pub(super) struct Session<'a> {
     threshold: f64,
     interval: Duration,
     notes: Vec<String>,
+    last_synced: RefCell<Option<super::spec::Login>>,
 }
 
 impl<'a> Session<'a> {
@@ -183,29 +257,46 @@ impl<'a> Session<'a> {
     ) -> Result<Self, String> {
         let spec = current.provider.spec();
         let dir = store.run_dir(current.provider);
-        create_private_dir(&dir)?;
-        let session = Self {
-            store,
-            spec,
-            current,
-            dir,
-            monitoring: monitoring(store)?,
-            threshold,
-            interval,
-            notes: Vec::new(),
-        };
-        // Carry over the harness's own state next to the credentials
-        // (Claude's trust and onboarding choices live in `.claude.json`).
-        let default = spec.default_layout(store.home());
-        let scratch = spec.profile_layout(&session.dir);
-        if default.identity != default.credentials && default.identity.exists() {
-            std::fs::copy(&default.identity, &scratch.identity).map_err(|error| {
-                format!("could not seed {}: {error}", scratch.identity.display())
-            })?;
+        let parent = dir.parent().ok_or("run directory has no parent")?;
+        create_private_dir(parent)?;
+        let mut builder = std::fs::DirBuilder::new();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::DirBuilderExt;
+            builder.mode(0o700);
         }
-        link_shared(spec, store.home(), &session.dir)?;
-        session.install_current()?;
-        Ok(session)
+        builder
+            .create(&dir)
+            .map_err(|error| format!("could not create {}: {error}", dir.display()))?;
+        let result = (|| {
+            let session = Self {
+                store,
+                spec,
+                current,
+                dir: dir.clone(),
+                monitoring: monitoring(store)?,
+                threshold,
+                interval,
+                notes: Vec::new(),
+                last_synced: RefCell::new(None),
+            };
+            // Carry over the harness's own state next to the credentials
+            // (Claude's trust and onboarding choices live in `.claude.json`).
+            let default = spec.default_layout(store.home());
+            let scratch = spec.profile_layout(&session.dir);
+            if default.identity != default.credentials && default.identity.exists() {
+                std::fs::copy(&default.identity, &scratch.identity).map_err(|error| {
+                    format!("could not seed {}: {error}", scratch.identity.display())
+                })?;
+            }
+            link_shared(spec, store.home(), &session.dir)?;
+            session.install_current()?;
+            Ok(session)
+        })();
+        if result.is_err() {
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+        result
     }
 
     fn credentials(&self) -> PathBuf {
@@ -213,24 +304,83 @@ impl<'a> Session<'a> {
     }
 
     fn install_current(&self) -> Result<(), String> {
-        let login = self.store.read_profile(&self.current)?;
+        if !self.install_account(&self.current)? {
+            return Err(format!(
+                "{} is the default {} login: a second session would race it on the rotating refresh token",
+                self.current.label,
+                self.current.provider.as_str()
+            ));
+        }
+        Ok(())
+    }
+
+    fn install_account(&self, account: &Account) -> Result<bool, String> {
+        let _lock = self.store.lock()?;
+        let registered = self.store.find(account.provider, &account.id)?;
+        if registered.identity != account.identity {
+            return Err("the selected account changed; select it again".to_owned());
+        }
+        if account.provider == Provider::Claude {
+            super::spec::recover_claude_write(
+                &self
+                    .spec
+                    .profile_layout(&self.store.profile_dir(account.provider, &account.id)),
+            )?;
+        }
+        let login = self.store.read_profile(account)?;
+        if login.identity != account.identity {
+            return Err("the selected account's profile does not match its identity".to_owned());
+        }
+        if is_default(self.store, account)? {
+            return Ok(false);
+        }
         self.spec
-            .write_login(&self.spec.profile_layout(&self.dir), &login)
+            .write_login(&self.spec.profile_layout(&self.dir), &login)?;
+        *self.last_synced.borrow_mut() = Some(login);
+        Ok(true)
     }
 
     /// Persist the harness's possibly refreshed tokens into the profile of
     /// the account they belong to, so a rotated refresh token is never lost.
     pub(super) fn sync_back(&self) -> Result<(), String> {
-        let Ok(login) = self.spec.read_login(&self.spec.profile_layout(&self.dir)) else {
+        let login = self.spec.read_login(&self.spec.profile_layout(&self.dir))?;
+        let previous = self
+            .last_synced
+            .borrow()
+            .clone()
+            .ok_or("session has no synced login")?;
+        if same_login(&login, &previous) {
             return Ok(());
+        }
+        let Some(_lock) = self.store.lock_within(Duration::ZERO)? else {
+            return Err(super::quota::QUOTA_BUSY.to_owned());
         };
-        let _lock = self.store.lock()?;
         let owner = self.store.load()?.accounts.into_iter().find(|account| {
             account.provider == self.current.provider && account.identity == login.identity
         });
         match owner {
-            Some(account) => self.store.write_profile(&account, &login),
-            None => Ok(()),
+            Some(account) => {
+                if is_default(self.store, &account)? {
+                    return Err(SESSION_IS_DEFAULT.to_owned());
+                }
+                if account.provider == Provider::Claude {
+                    super::spec::recover_claude_write(
+                        &self
+                            .spec
+                            .profile_layout(&self.store.profile_dir(account.provider, &account.id)),
+                    )?;
+                }
+                let current = self.store.read_profile(&account)?;
+                if !same_login(&current, &previous) && !same_login(&current, &login) {
+                    return Err("session and saved account credentials both changed; session data needs manual recovery".to_owned());
+                }
+                if !same_login(&current, &login) {
+                    self.store.write_profile(&account, &login)?;
+                }
+                *self.last_synced.borrow_mut() = Some(login);
+                Ok(())
+            }
+            None => Err("session account is no longer registered".to_owned()),
         }
     }
 
@@ -240,12 +390,19 @@ impl<'a> Session<'a> {
         let views = collect_views(self.store, Some(provider), false).await?;
         let mut others = candidates(&views, provider, false);
         others.retain(|candidate| candidate.id != self.current.id);
-        let Some(best) = pick_best(&others).map(|best| best.id.clone()) else {
+        let Some(best) = pick_best(&others).map(|best| (best.id.clone(), best.identity.clone()))
+        else {
             return Ok(false);
         };
         self.sync_back()?;
-        let from = std::mem::replace(&mut self.current, self.store.find(provider, &best)?);
-        self.install_current()?;
+        let target = self.store.find(provider, &best.0)?;
+        if target.identity != best.1 {
+            return Err("the selected account changed; select it again".to_owned());
+        }
+        if !self.install_account(&target)? {
+            return Ok(false);
+        }
+        let from = std::mem::replace(&mut self.current, target);
         self.notes.push(format!(
             "moved from {} to {}",
             from.label, self.current.label
@@ -278,8 +435,18 @@ impl<'a> Session<'a> {
                 .stderr(Stdio::inherit())
                 .spawn()
                 .map_err(|error| format!("could not start {}: {error}", command[0]))?;
-            let outcome = self.watch(&mut child, &mut conversation).await?;
-            self.sync_back()?;
+            let outcome = match self.watch(&mut child, &mut conversation).await {
+                Ok(outcome) => outcome,
+                Err(error) => {
+                    stop(&mut child).await;
+                    return Err(error);
+                }
+            };
+            // The child has exited or was stopped; do not discard its rotated
+            // credentials if the accounts store cannot currently be updated.
+            if let Err(error) = self.sync_back() {
+                return Err(error);
+            }
             let code = match outcome {
                 Watch::Exited(0) => return Ok(0),
                 Watch::Exited(code) => {
@@ -296,7 +463,19 @@ impl<'a> Session<'a> {
                 }
                 Watch::LimitReached => 1,
             };
-            if !self.swap_to_best().await? {
+            let retry_until = tokio::time::Instant::now() + Duration::from_secs(10);
+            let swapped = loop {
+                match self.swap_to_best().await {
+                    Err(error)
+                        if error == super::quota::QUOTA_BUSY
+                            && tokio::time::Instant::now() < retry_until =>
+                    {
+                        tokio::time::sleep(Duration::from_millis(200)).await;
+                    }
+                    result => break result?,
+                }
+            };
+            if !swapped {
                 eprintln!(
                     "aifuel: {} is out of quota and no other account has any",
                     self.current.label
@@ -349,13 +528,21 @@ impl<'a> Session<'a> {
                     return Ok(Watch::Exited(129));
                 }
                 _ = ticks.tick() => {
-                    self.sync_back()?;
+                    match self.sync_back() {
+                        Ok(()) => {},
+                        Err(error) if error == super::quota::QUOTA_BUSY || error == SESSION_IS_DEFAULT => continue,
+                        Err(error) => return Err(error),
+                    }
                     cooldown = cooldown.saturating_sub(1);
                     let Some(left) = self.headroom().await else { continue };
                     if self.spec.live_reload {
-                        if 100.0 - left >= self.threshold && cooldown == 0 && !self.swap_to_best().await? {
-                            // Nothing better now; look again in a few polls.
-                            cooldown = 5;
+                        if 100.0 - left >= self.threshold && cooldown == 0 {
+                            match self.swap_to_best().await {
+                                Ok(true) => {},
+                                Ok(false) => cooldown = 5,
+                                Err(error) if error == super::quota::QUOTA_BUSY => continue,
+                                Err(error) => return Err(error),
+                            }
                         }
                     } else if left <= EXHAUSTED_REMAINING {
                         stop(child).await;
@@ -366,13 +553,31 @@ impl<'a> Session<'a> {
         }
     }
 
-    pub(super) fn finish(&self) {
-        let _ = self.sync_back();
-        let _ = std::fs::remove_dir_all(&self.dir);
+    pub(super) fn finish(&self) -> Result<(), String> {
+        self.sync_back().map_err(|error| {
+            format!(
+                "could not save session credentials: {error}; session data retained at {}",
+                self.dir.display()
+            )
+        })?;
+        std::fs::remove_dir_all(&self.dir)
+            .map_err(|error| format!("could not remove {}: {error}", self.dir.display()))?;
         for note in &self.notes {
             eprintln!("aifuel: {note}");
         }
+        Ok(())
     }
+}
+
+fn same_login(a: &super::spec::Login, b: &super::spec::Login) -> bool {
+    let credentials_match = match (
+        serde_json::from_slice::<serde_json::Value>(&a.credentials),
+        serde_json::from_slice::<serde_json::Value>(&b.credentials),
+    ) {
+        (Ok(a), Ok(b)) => a == b,
+        _ => false,
+    };
+    a.identity == b.identity && credentials_match && a.oauth_account == b.oauth_account
 }
 
 /// SIGTERM the whole process tree first so the harness can restore the

@@ -9,6 +9,7 @@
 
 use super::fsutil::{create_private_dir, write_private};
 use super::spec::{Login, Provider};
+use fs4::{FileExt, TryLockError};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -45,6 +46,14 @@ pub struct Index {
     pub accounts: Vec<Account>,
     #[serde(default)]
     pub settings: Settings,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    dismissed: Vec<Dismissed>,
+}
+
+#[derive(Debug, Serialize, Deserialize)]
+struct Dismissed {
+    provider: Provider,
+    identity: String,
 }
 
 impl Default for Index {
@@ -53,6 +62,7 @@ impl Default for Index {
             schema_version: SCHEMA_VERSION,
             accounts: Vec::new(),
             settings: Settings::default(),
+            dismissed: Vec::new(),
         }
     }
 }
@@ -78,11 +88,15 @@ pub struct Store {
 }
 
 /// Holds the accounts lock; released on drop.
-pub struct LockGuard(PathBuf);
+pub struct LockGuard {
+    file: fs::File,
+    sentinel: PathBuf,
+}
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = fs::remove_file(&self.sentinel);
+        let _ = FileExt::unlock(&self.file);
     }
 }
 
@@ -128,17 +142,61 @@ impl Store {
 
     /// Serialize every mutation across CLI, auto-switcher and dashboard.
     pub fn lock(&self) -> Result<LockGuard, String> {
+        self.lock_within(LOCK_WAIT)?.ok_or_else(|| {
+            format!(
+                "another aifuel account operation holds {}; retry shortly",
+                self.lock_path().display()
+            )
+        })
+    }
+
+    fn lock_path(&self) -> PathBuf {
+        self.config_dir.join("accounts/.lock")
+    }
+
+    /// Like `lock`, but `None` when another operation still holds it after
+    /// `wait`. Read paths use a zero wait so they never stall behind one.
+    pub fn lock_within(&self, wait: Duration) -> Result<Option<LockGuard>, String> {
         let dir = self.config_dir.join("accounts");
         create_private_dir(&dir)?;
         let path = dir.join(".lock");
+        let advisory_path = dir.join(".lock-advisory");
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
+            .open(&advisory_path)
+            .map_err(|error| format!("could not lock {}: {error}", advisory_path.display()))?;
         let started = Instant::now();
+        loop {
+            match FileExt::try_lock(&file) {
+                Ok(()) => break,
+                Err(TryLockError::WouldBlock) if started.elapsed() >= wait => return Ok(None),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
+                Err(TryLockError::Error(error)) => {
+                    return Err(format!(
+                        "could not lock {}: {error}",
+                        advisory_path.display()
+                    ));
+                }
+            }
+        }
         loop {
             match fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .open(&path)
             {
-                Ok(_) => return Ok(LockGuard(path)),
+                Ok(_) => {
+                    return Ok(Some(LockGuard {
+                        file,
+                        sentinel: path,
+                    }));
+                }
                 Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
                     let stale = fs::metadata(&path)
                         .and_then(|meta| meta.modified())
@@ -146,15 +204,21 @@ impl Store {
                         .and_then(|time| time.elapsed().ok())
                         .is_some_and(|age| age > LOCK_STALE);
                     if stale {
-                        let _ = fs::remove_file(&path);
-                    } else if started.elapsed() > LOCK_WAIT {
-                        return Err(format!(
-                            "another aifuel account operation holds {}; retry shortly",
-                            path.display()
-                        ));
-                    } else {
-                        std::thread::sleep(Duration::from_millis(100));
+                        match fs::remove_file(&path) {
+                            Ok(()) => continue,
+                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                            Err(error) => {
+                                return Err(format!(
+                                    "could not remove stale lock {}: {error}",
+                                    path.display()
+                                ));
+                            }
+                        }
                     }
+                    if started.elapsed() >= wait {
+                        return Ok(None);
+                    }
+                    std::thread::sleep(Duration::from_millis(100));
                 }
                 Err(error) => return Err(format!("could not lock {}: {error}", path.display())),
             }
@@ -206,6 +270,11 @@ impl Store {
 
     pub fn active_state(&self, provider: Provider) -> Result<Active, String> {
         let spec = provider.spec();
+        if provider == Provider::Claude
+            && super::spec::claude_write_pending(&spec.default_layout(&self.home))?
+        {
+            return Err("an interrupted Claude account write requires recovery; stop Claude and all other writers, then run `aifuel account repair-claude --help`".to_owned());
+        }
         let Ok(login) = spec.read_login(&spec.default_layout(&self.home)) else {
             return Ok(Active::SignedOut);
         };
@@ -222,6 +291,30 @@ impl Store {
         spec.read_login(&spec.profile_layout(&self.profile_dir(account.provider, &account.id)))
     }
 
+    pub(super) fn is_dismissed(&self, provider: Provider, identity: &str) -> Result<bool, String> {
+        Ok(self
+            .dismissed()?
+            .iter()
+            .any(|entry| entry.provider == provider && entry.identity == identity))
+    }
+
+    fn dismissed(&self) -> Result<Vec<Dismissed>, String> {
+        let path = self.config_dir.join("accounts/dismissed.json");
+        match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|error| format!("{} is invalid: {error}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(self.load()?.dismissed)
+            }
+            Err(error) => Err(format!("could not read {}: {error}", path.display())),
+        }
+    }
+
+    fn save_dismissed(&self, dismissed: &[Dismissed]) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(dismissed).map_err(|error| error.to_string())?;
+        write_private(&self.config_dir.join("accounts/dismissed.json"), &bytes)
+    }
+
     /// Register `login`, or refresh the stored snapshot when the same
     /// identity is already registered. The caller holds the lock.
     pub fn add_login(
@@ -231,6 +324,10 @@ impl Store {
         requested_id: Option<&str>,
     ) -> Result<(Account, AddOutcome), String> {
         let mut index = self.load()?;
+        let mut dismissed = self.dismissed()?;
+        self.save_dismissed(&dismissed)?;
+        dismissed.retain(|entry| entry.provider != provider || entry.identity != login.identity);
+        index.dismissed.clear();
         let existing = index
             .accounts
             .iter()
@@ -251,7 +348,7 @@ impl Store {
             None => {
                 let id = match requested_id {
                     Some(id) => validate_id(id)?,
-                    None => unique_id(&index, provider, &login.label),
+                    None => unique_id(self, &index, provider, &login.label)?,
                 };
                 if index
                     .accounts
@@ -262,6 +359,22 @@ impl Store {
                         "{} account id {id:?} is already in use",
                         provider.as_str()
                     ));
+                }
+                let profile = self.profile_dir(provider, &id);
+                match std::fs::symlink_metadata(&profile) {
+                    Ok(_) => {
+                        return Err(format!(
+                            "account profile {} already exists but is not registered",
+                            profile.display()
+                        ));
+                    }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                    Err(error) => {
+                        return Err(format!(
+                            "cannot check account profile {}: {error}",
+                            profile.display()
+                        ));
+                    }
                 }
                 let account = Account {
                     provider,
@@ -275,6 +388,7 @@ impl Store {
         };
         self.write_profile(&account, login)?;
         self.save(&index)?;
+        self.save_dismissed(&dismissed)?;
         Ok((account, outcome))
     }
 
@@ -282,6 +396,9 @@ impl Store {
         let spec = account.provider.spec();
         let dir = self.profile_dir(account.provider, &account.id);
         create_private_dir(&dir)?;
+        if account.provider == Provider::Claude {
+            super::spec::recover_claude_write(&spec.profile_layout(&dir))?;
+        }
         spec.write_login(&spec.profile_layout(&dir), login)
     }
 
@@ -296,6 +413,18 @@ impl Store {
             .position(|account| account.provider == provider && account.id == id)
             .expect("found account is in the index");
         let account = index.accounts.remove(position);
+        let mut dismissed = self.dismissed()?;
+        if !dismissed
+            .iter()
+            .any(|entry| entry.provider == provider && entry.identity == account.identity)
+        {
+            dismissed.push(Dismissed {
+                provider,
+                identity: account.identity.clone(),
+            });
+        }
+        self.save_dismissed(&dismissed)?;
+        index.dismissed.clear();
         self.save(&index)?;
         let dir = self.profile_dir(provider, &id);
         if dir.exists() {
@@ -337,30 +466,50 @@ fn slug(text: &str, max: usize) -> String {
 
 /// A readable id from the email: the part before `@`, then (on a clash)
 /// `name-company`, then a counter.
-fn unique_id(index: &Index, provider: Provider, label: &str) -> String {
+fn unique_id(
+    store: &Store,
+    index: &Index,
+    provider: Provider,
+    label: &str,
+) -> Result<String, String> {
     let (local, domain) = label.split_once('@').unwrap_or((label, ""));
     let base = match slug(local, 24) {
         base if base.is_empty() => "account".to_owned(),
         base => base,
     };
-    let taken = |id: &str| {
-        index
+    let taken = |id: &str| -> Result<bool, String> {
+        if index
             .accounts
             .iter()
             .any(|account| account.provider == provider && account.id == id)
+        {
+            return Ok(true);
+        }
+        let profile = store.profile_dir(provider, id);
+        match std::fs::symlink_metadata(&profile) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!(
+                "cannot check account profile {}: {error}",
+                profile.display()
+            )),
+        }
     };
-    if !taken(&base) {
-        return base;
+    if !taken(&base)? {
+        return Ok(base);
     }
     let company = slug(domain.split('.').next().unwrap_or(""), 15);
     if !company.is_empty() {
         let candidate = format!("{}-{company}", slug(&base, 16));
-        if !taken(&candidate) {
-            return candidate;
+        if !taken(&candidate)? {
+            return Ok(candidate);
         }
     }
-    (2..)
-        .map(|n| format!("{base}-{n}"))
-        .find(|id| !taken(id))
-        .expect("an unbounded range yields a free id")
+    for n in 2.. {
+        let candidate = format!("{base}-{n}");
+        if !taken(&candidate)? {
+            return Ok(candidate);
+        }
+    }
+    unreachable!("an unbounded range yields a free id")
 }

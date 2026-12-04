@@ -30,20 +30,29 @@ pub fn parse_config(raw: &str) -> Result<Value, String> {
 }
 
 /// The `copilotTokens` key (`host:login`) of the signed-in user. The CLI
-/// records it in `lastLoggedInUser`; without that, the first token is used.
+/// records it in `lastLoggedInUser`; otherwise a single usable token is required.
 pub fn active_token_key(config: &Value) -> Option<String> {
     let tokens = config.get("copilotTokens")?.as_object()?;
-    let last = config.get("lastLoggedInUser");
-    let named = |field: &str| last?.get(field)?.as_str();
-    if let (Some(host), Some(login)) = (named("host"), named("login")) {
+    let valid = |key: &str, token: &Value| {
+        key.rsplit_once(':')
+            .is_some_and(|(host, login)| !host.trim().is_empty() && !login.trim().is_empty())
+            && token.as_str().is_some_and(|token| !token.trim().is_empty())
+    };
+    if let Some(last) = config
+        .get("lastLoggedInUser")
+        .filter(|last| !last.is_null())
+    {
+        let host = last.get("host")?.as_str()?;
+        let login = last.get("login")?.as_str()?;
         let key = format!("{host}:{login}");
-        if tokens.get(&key).is_some_and(Value::is_string) {
-            return Some(key);
-        }
+        return tokens
+            .get(&key)
+            .filter(|token| valid(&key, token))
+            .map(|_| key);
     }
-    tokens
-        .iter()
-        .find_map(|(key, token)| token.is_string().then(|| key.to_owned()))
+    let mut usable = tokens.iter().filter(|(key, token)| valid(key, token));
+    let (key, _) = usable.next()?;
+    usable.next().is_none().then(|| key.to_owned())
 }
 
 async fn collect_live(service: &ProviderMonitoring) -> ProviderUsage {

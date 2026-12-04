@@ -68,6 +68,15 @@ pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> Pro
         Ok(value) => value,
         Err(error) => return ProviderUsage::error(ProviderKey::Claude, error),
     };
+    let fallback = local_snapshot(path);
+    collect_snapshot(service, &credentials, fallback).await
+}
+
+pub(crate) async fn collect_snapshot(
+    service: &ProviderMonitoring,
+    credentials: &Value,
+    fallback: Option<(Duration, ProviderUsage)>,
+) -> ProviderUsage {
     // Claude Code renews OAuth tokens only from interactive sessions, and the
     // rotating refresh grant cannot be replayed safely here, so an expired
     // token is reported as a re-authentication instruction.
@@ -86,7 +95,7 @@ pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> Pro
         &service.config.claude_usage_url,
         token,
         service.config.claude_usage_min_interval,
-        || fetch_usage(service, token, path),
+        || fetch_usage(service, token, fallback),
     )
     .await
 }
@@ -94,7 +103,7 @@ pub(crate) async fn collect_at(service: &ProviderMonitoring, path: &Path) -> Pro
 async fn fetch_usage(
     service: &ProviderMonitoring,
     token: &str,
-    credentials: &Path,
+    fallback: Option<(Duration, ProviderUsage)>,
 ) -> usage_cache::Fetched {
     let response = match service
         .client
@@ -121,7 +130,7 @@ async fn fetch_usage(
             .and_then(|value| value.to_str().ok())
             .and_then(|value| value.trim().parse::<u64>().ok())
             .map(Duration::from_secs);
-        return usage_cache::Fetched::RateLimited(retry_after, local_snapshot(credentials));
+        return usage_cache::Fetched::RateLimited(retry_after, fallback);
     }
     let data = match response_json(response).await {
         Ok(data) => data,
@@ -147,6 +156,10 @@ fn local_snapshot(credentials: &Path) -> Option<(Duration, ProviderUsage)> {
         dir.join(".claude.json")
     };
     let config = read_json(&identity).ok()?;
+    snapshot_from_config(&config)
+}
+
+pub(crate) fn snapshot_from_config(config: &Value) -> Option<(Duration, ProviderUsage)> {
     let cached = config.get("cachedUsageUtilization")?;
     let account = config.get("oauthAccount")?.get("accountUuid")?;
     if cached.get("accountUuid") != Some(account) {
@@ -169,7 +182,28 @@ fn local_snapshot(credentials: &Path) -> Option<(Duration, ProviderUsage)> {
         return None;
     }
     usage.source = Some("cache".to_owned());
-    Some((Duration::from_secs_f64((now - fetched_at).max(0.0)), usage))
+    Some((
+        Duration::try_from_secs_f64((now - fetched_at).max(0.0)).ok()?,
+        usage,
+    ))
+}
+
+#[cfg(test)]
+mod snapshot_tests {
+    use super::snapshot_from_config;
+    use serde_json::json;
+
+    #[test]
+    fn malformed_cache_timestamp_is_ignored() {
+        let config = json!({
+            "oauthAccount": {"accountUuid": "fake"},
+            "cachedUsageUtilization": {
+                "accountUuid": "fake", "fetchedAtMs": -1e100,
+                "utilization": {"five_hour": {"utilization": 10}}
+            }
+        });
+        assert!(snapshot_from_config(&config).is_none());
+    }
 }
 
 fn parse_usage(data: &Value) -> ProviderUsage {

@@ -120,3 +120,31 @@ pub(super) fn validate_socket_paths(store: &Store) -> Result<(), String> {
     }
     Ok(())
 }
+
+pub(super) fn ensure_no_orphan(store: &Store) -> Result<(), String> {
+    if root(store)
+        .join("startup.pending")
+        .try_exists()
+        .map_err(|e| e.to_string())?
+        || UnixStream::connect(backend(store)).is_ok()
+    {
+        return Err("managed Codex recovery is required before changing accounts; restart the daemon to recover it".into());
+    }
+    Ok(())
+}
+
+pub(super) fn ensure_daemon_absent(store: &Store) -> Result<(), String> {
+    let lock = match std::fs::OpenOptions::new()
+        .write(true)
+        .open(root(store).join("daemon.lock"))
+    {
+        Ok(lock) => Some(lock),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error.to_string()),
+    };
+    if let Some(lock) = &lock {
+        fs4::FileExt::try_lock(lock)
+            .map_err(|_| "managed Codex daemon is starting or unavailable")?;
+    }
+    ensure_no_orphan(store)
+}

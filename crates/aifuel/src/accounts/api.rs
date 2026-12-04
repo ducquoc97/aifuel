@@ -4,7 +4,7 @@ use super::ops;
 use super::quota::{candidates, collect_views, invalidate, pick_best};
 use super::spec::Provider;
 use super::store::Store;
-use super::switch::switch as switch_default;
+use super::switch::switch_checked;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -30,23 +30,36 @@ pub struct AddBody {
 /// Every registered account with its quota. `force` skips the 60s cache.
 pub async fn list(force: bool) -> Result<Value, String> {
     let store = Store::from_environment()?;
+    let report = if ops::autosave_enabled() {
+        ops::ensure_active_saved(&store, None)
+    } else {
+        ops::AutoSave::default()
+    };
+    if !report.saved.is_empty() {
+        invalidate();
+    }
     let accounts = collect_views(&store, None, !force).await?;
-    Ok(json!({ "accounts": accounts }))
+    let saved: Vec<Value> = report
+        .saved
+        .iter()
+        .map(|account| json!({ "provider": account.provider.as_str(), "id": account.id }))
+        .collect();
+    Ok(json!({ "accounts": accounts, "saved": saved, "warnings": report.warnings }))
 }
 
 pub async fn switch(body: SwitchBody) -> Result<Value, String> {
     let store = Store::from_environment()?;
-    let id = match (body.id, body.best) {
-        (Some(id), false) => id,
+    let (id, identity) = match (body.id, body.best) {
+        (Some(id), false) => (id, None),
         (None, true) => {
             let views = collect_views(&store, Some(body.provider), false).await?;
             pick_best(&candidates(&views, body.provider, false))
-                .map(|best| best.id.clone())
+                .map(|best| (best.id.clone(), Some(best.identity.clone())))
                 .ok_or("no other account has usable quota")?
         }
         _ => return Err("pass either an account id or best:true".to_owned()),
     };
-    let report = switch_default(&store, body.provider, &id)?;
+    let report = switch_checked(&store, body.provider, &id, identity.as_deref())?;
     invalidate();
     let spec = body.provider.spec();
     Ok(json!({
@@ -75,10 +88,6 @@ pub fn remove(body: RemoveBody) -> Result<Value, String> {
     }
     let _lock = store.lock()?;
     let account = store.remove(body.provider, &body.id)?;
-    #[cfg(target_os = "linux")]
-    if account.provider == Provider::Codex {
-        super::codex_daemon::remove_login(&store, &account)?;
-    }
     invalidate();
     Ok(json!({ "ok": true, "label": account.label }))
 }

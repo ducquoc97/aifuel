@@ -142,7 +142,12 @@ fn login(store: &Store, id: &str) -> Result<u8, String> {
     let home = account_home(store, &account.identity);
     create_private_dir(&home)?;
     if home.join("auth.json").exists() {
-        return Err("dedicated login already exists; keep using its rotating credentials".into());
+        checked_home(store, &account.id)?;
+        println!(
+            "Dedicated Codex login already exists for {}; reusing it.",
+            account.id
+        );
+        return Ok(0);
     }
     let shared = store.home().join(".codex");
     for directory in [
@@ -719,16 +724,6 @@ pub(super) fn preflight_remove(store: &Store, id: &str) -> Result<(), String> {
     Ok(())
 }
 
-pub(super) fn remove_login(store: &Store, account: &super::store::Account) -> Result<(), String> {
-    let home = account_home(store, &account.identity);
-    if home.exists() {
-        std::fs::remove_dir_all(&home).map_err(|e| {
-            format!("account removed, but dedicated login could not be deleted: {e}")
-        })?;
-    }
-    Ok(())
-}
-
 pub(super) fn preflight(store: &Store, id: &str) -> Result<bool, String> {
     send(store, &format!("CHECK {id}"))
 }
@@ -762,11 +757,15 @@ fn send(store: &Store, id: &str) -> Result<bool, String> {
 
 fn request(store: &Store, id: &str) -> Result<Option<String>, String> {
     if !control(store).exists() {
+        startup::ensure_daemon_absent(store)?;
         return Ok(None);
     }
     let mut stream = match UnixStream::connect(control(store)) {
         Ok(stream) => stream,
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            startup::ensure_daemon_absent(store)?;
+            return Ok(None);
+        }
         Err(e) if e.kind() == std::io::ErrorKind::ConnectionRefused => {
             let lock = std::fs::OpenOptions::new()
                 .write(true)
@@ -776,9 +775,7 @@ fn request(store: &Store, id: &str) -> Result<Option<String>, String> {
                 .map_err(|e| e.to_string())?;
             fs4::FileExt::try_lock(&lock)
                 .map_err(|_| "managed Codex daemon is starting or unavailable")?;
-            if UnixStream::connect(backend(store)).is_ok() {
-                return Err("an orphan managed Codex server is still running; restart the daemon to recover it".into());
-            }
+            startup::ensure_no_orphan(store)?;
             std::fs::remove_file(control(store))
                 .map_err(|e| format!("could not remove stale control socket: {e}"))?;
             return Ok(None);

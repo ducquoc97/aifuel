@@ -56,6 +56,8 @@ Permission requests are never auto-approved. A run that asks for one prints the 
 
 On Linux, you can launch Codex through a managed app-server so a saved conversation reconnects after an account switch. Set `AIFUEL_CODEX_BIN` to the native Codex executable, then run `aifuel account codex-daemon login ID` for each account. Start the server with `aifuel account codex-daemon serve`, and open each managed session with `aifuel account codex-daemon run`. The dedicated logins require separate authentication. Existing Codex sessions do not attach to the managed server automatically. Background terminals and MCP server state do not survive an app-server restart. If you submit a prompt during a switch, Codex keeps it in the input. Press Enter again when the switch finishes.
 
+Removing a Codex account from AI Fuel leaves its dedicated Codex login and credentials on disk. Adding the same account again reuses that login. Removing the account does not sign it out.
+
 ## API-key and session credentials
 
 `aifuel auth set-key` stores an API key. Repeating it builds a key pool that rotates past rate limits. `aifuel auth set-session` stores a browser-session credential for `*:web` integrations. The dashboard's Connect and Credentials pages write the same store.

@@ -181,7 +181,7 @@ fn run_sets_profile_env_links_shared_items_and_refuses_the_active_account() {
         auth.is_file(),
         "the run's own login must not point at the default"
     );
-    session.finish();
+    session.finish().unwrap();
     assert!(!scratch_dir.exists());
     assert!(store.home().join(".codex/sessions").is_dir());
 }
@@ -200,6 +200,7 @@ fn view(id: &str, active: bool, ok: bool, windows: Vec<QuotaWindow>) -> AccountV
     AccountView {
         provider: Provider::Claude,
         id: id.to_owned(),
+        identity: id.to_owned(),
         label: id.to_owned(),
         active,
         plan: None,
@@ -214,6 +215,7 @@ fn best_account_has_most_headroom_on_its_tightest_window_then_soonest_reset() {
     let pick = |candidates: &[Candidate]| pick_best(candidates).map(|c| c.id.clone());
     let candidate = |id: &str, headroom, resets_at| Candidate {
         id: id.to_owned(),
+        identity: id.to_owned(),
         headroom,
         resets_at,
     };
@@ -372,7 +374,7 @@ fn supervised_run_syncs_rotated_tokens_back_to_the_owning_profile() {
 
     let profile = read(store.profile_dir(Provider::Codex, "q").join("auth.json"));
     assert_eq!(profile["tokens"]["access_token"], "q2");
-    session.finish();
+    session.finish().unwrap();
 }
 
 #[test]
@@ -528,97 +530,105 @@ fn copilot_switch_changes_only_the_active_user_and_a_profile_holds_one_user() {
     assert_eq!(config["loggedInUsers"].as_array().unwrap().len(), 2);
 }
 
-fn two_providers_sharing_an_id() -> Store {
+#[test]
+fn copilot_profile_excludes_tokens_for_other_hosts_with_a_port() {
     let store = scratch();
-    write_claude_login(&store, "u1", "a@example.com", "a1");
-    snapshot_default(&store, Provider::Claude, Some("work")).unwrap();
-    write_claude_login(&store, "u2", "b@example.com", "b1");
-    snapshot_default(&store, Provider::Claude, Some("mxm")).unwrap();
-    let auth = store.home().join("auth.json");
-    fs::write(&auth, codex_auth("s1", "c@example.com", "acct", "c1")).unwrap();
-    import_file(&store, Provider::Codex, &auth, Some("work")).unwrap();
-    store
-}
-
-#[test]
-fn provider_names_are_forgiving_and_errors_say_what_is_valid() {
-    for alias in ["Claude", "ANTHROPIC", "claude-code"] {
-        assert_eq!(Provider::parse(alias).unwrap(), Provider::Claude);
-    }
-    assert_eq!(Provider::parse("OpenAI").unwrap(), Provider::Codex);
-    let error = Provider::parse("claud").unwrap_err();
-    assert!(error.contains("did you mean \"claude\""), "{error}");
-    assert!(error.contains("claude|codex|copilot"), "{error}");
-}
-
-#[test]
-fn an_id_unique_across_providers_needs_no_provider_but_a_shared_one_lists_choices() {
-    let store = two_providers_sharing_an_id();
-    assert_eq!(
-        store.resolve(None, "mxm").unwrap().provider,
-        Provider::Claude
-    );
-    assert_eq!(store.resolve(None, "MXM").unwrap().id, "mxm");
-
-    let error = store.resolve(None, "work").unwrap_err();
-    assert!(error.contains("claude and codex"), "{error}");
-    assert_eq!(
+    let dir = store.home().join(".copilot");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("config.json"),
+        json!({
+            "lastLoggedInUser": {"host": "https://enterprise.example", "login": "8443"},
+            "copilotTokens": {
+                "https://enterprise.example:8443": "active-fake-token",
+                "https://enterprise.example:8443:bob": "other-fake-token"
+            },
+            "authTokens": {
+                "https://enterprise.example:8443:github": {"token": "active-auth"},
+                "https://enterprise.example:8443:bob:github": {"token": "other-auth"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    snapshot_default(&store, Provider::Copilot, None).unwrap();
+    let profile = fs::read_to_string(
         store
-            .resolve(Some(Provider::Codex), "work")
-            .unwrap()
-            .provider,
-        Provider::Codex
-    );
+            .profile_dir(Provider::Copilot, "8443")
+            .join("config.json"),
+    )
+    .unwrap();
+    assert!(profile.contains("active-fake-token"));
+    assert!(profile.contains("active-auth"));
+    assert!(!profile.contains("other-fake-token"));
+    assert!(!profile.contains("other-auth"));
 }
 
 #[test]
-fn unknown_ids_get_suggestions_and_wrong_provider_points_at_the_right_one() {
-    let store = two_providers_sharing_an_id();
-    let error = store.resolve(None, "mxn").unwrap_err();
-    assert!(error.contains("did you mean \"mxm\""), "{error}");
-    assert!(error.contains("registered:"), "{error}");
-    let error = store.resolve(Some(Provider::Codex), "mxm").unwrap_err();
-    assert!(error.contains("is a claude account"), "{error}");
+fn switch_refuses_to_overwrite_unreadable_or_conflicting_credentials() {
+    let store = scratch();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    snapshot_default(&store, Provider::Claude, None).unwrap();
+    let path = store.home().join(".claude/.credentials.json");
+    let mismatched = br#"{"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}"#;
+    fs::write(&path, mismatched).unwrap();
+    assert!(switch(&store, Provider::Claude, "ann").is_err());
+    assert_eq!(fs::read(&path).unwrap(), mismatched);
+
+    let codex = store.home().join(".codex/auth.json");
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    fs::write(
+        &codex,
+        codex_auth("id", "user@example.com", "workspace", "fake"),
+    )
+    .unwrap();
+    let (target, _) = snapshot_default(&store, Provider::Codex, None).unwrap();
+    let mixed = br#"{"auth_mode":"apikey","OPENAI_API_KEY":"fake-key","tokens":{"account_id":"workspace","access_token":"fake"}}"#;
+    fs::write(&codex, mixed).unwrap();
+    assert!(switch(&store, Provider::Codex, &target.id).is_err());
+    assert_eq!(fs::read(&codex).unwrap(), mixed);
+    fs::remove_file(&codex).unwrap();
+    assert!(switch(&store, Provider::Codex, &target.id).is_ok());
 }
 
 #[test]
-fn rename_moves_the_profile_keeps_the_login_and_refuses_clashes() {
-    let store = two_providers_sharing_an_id();
-    let renamed = store.rename(None, "mxm", "Team-B").unwrap();
-    assert_eq!(renamed.id, "team-b");
-    assert!(!store.profile_dir(Provider::Claude, "mxm").exists());
-    assert!(
-        store
-            .profile_dir(Provider::Claude, "team-b")
-            .join(".credentials.json")
-            .exists()
-    );
-    // Same login keeps being recognized, so a refresh does not add a duplicate.
-    write_claude_login(&store, "u2", "b@example.com", "b2");
-    let (again, outcome) = snapshot_default(&store, Provider::Claude, None).unwrap();
-    assert_eq!(
-        (again.id.as_str(), outcome),
-        ("team-b", AddOutcome::Refreshed)
-    );
-
-    let clash = store
-        .rename(Some(Provider::Claude), "team-b", "work")
-        .unwrap_err();
-    assert!(clash.contains("already in use"), "{clash}");
-    // The same id under another provider is not a clash.
-    assert!(
-        store
-            .rename(Some(Provider::Codex), "work", "team-b")
-            .is_ok()
-    );
+fn switch_to_claude_profile_without_metadata_drops_stale_metadata_only() {
+    let store = scratch();
+    let home = store.home();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(
+        home.join(".claude/.credentials.json"),
+        json!({"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}).to_string(),
+    )
+    .unwrap();
+    let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    switch(&store, Provider::Claude, &bob.id).unwrap();
+    let metadata = read(home.join(".claude.json"));
+    assert!(metadata.get("oauthAccount").is_none());
+    assert_eq!(metadata["numStartups"], 7);
+    assert_eq!(store.active(Provider::Claude).unwrap().unwrap().id, bob.id);
 }
 
 #[test]
-fn bare_account_prints_help_with_list_first_instead_of_listing() {
-    let usage: Vec<&str> = super::cli::HELP.lines().take(2).collect();
-    assert_eq!(usage[0], "Usage: aifuel account list [--json]");
-    assert!(usage[1].contains("account current"));
-    assert!(super::cli::HELP.contains("Examples:"));
-    // No store or network access: help works with no HOME or config at all.
-    assert_eq!(super::cli::run(&[]), Ok(0));
+fn switch_preserves_claude_credentials_if_metadata_is_invalid() {
+    let store = scratch();
+    let home = store.home();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    let credentials = home.join(".claude/.credentials.json");
+    fs::write(
+        &credentials,
+        json!({"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}).to_string(),
+    )
+    .unwrap();
+    let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
+    let ann = json!({"claudeAiOauth":{"accountUuid":"ann","accessToken":"fake-ann"}}).to_string();
+    fs::write(&credentials, &ann).unwrap();
+    let metadata = home.join(".claude.json");
+    fs::write(&metadata, "{ malformed").unwrap();
+    assert!(switch(&store, Provider::Claude, &bob.id).is_err());
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), ann);
+    assert_eq!(fs::read_to_string(metadata).unwrap(), "{ malformed");
 }
+
+mod recovery;

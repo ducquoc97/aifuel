@@ -262,16 +262,46 @@ sys.exit(2)
         .output()
         .unwrap();
     assert!(!refused.status.success());
-    ok(home, &["account", "remove", "codex", "b"]);
-    assert_eq!(
-        fs::read_dir(home.join(".config/aifuel/accounts/codex-daemon/logins"))
-            .unwrap()
-            .count(),
-        1
-    );
+    let login_dir = home.join(".config/aifuel/accounts/codex-daemon/logins");
+    let login_b = fs::read_dir(&login_dir)
+        .unwrap()
+        .flatten()
+        .map(|entry| entry.path().join("auth.json"))
+        .find(|path| fs::read_to_string(path).unwrap().contains("fresh-b"))
+        .unwrap();
+    let credential = fs::read(&login_b).unwrap();
+    let removed = ok(home, &["account", "remove", "codex", "b"]);
+    assert!(removed.contains("remains on disk"));
+    assert_eq!(fs::read(&login_b).unwrap(), credential);
     ok(home, &["account", "codex-daemon", "stop"]);
     assert!(server.0.wait().unwrap().success());
     assert!(ok(home, &["account", "codex-daemon", "status"]).contains("stopped"));
+    fs::write(home.join(".codex/auth.json"), auth("b", "default-b")).unwrap();
+    ok(home, &["account", "add", "codex", "--id", "renamed-b"]);
+    let reused = ok(home, &["account", "codex-daemon", "login", "renamed-b"]);
+    assert!(reused.contains("reusing it"));
+    assert_eq!(fs::read(&login_b).unwrap(), credential);
+    let mut restarted = Server(
+        cmd(home, &["account", "codex-daemon", "serve"])
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn()
+            .unwrap(),
+    );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = ok(home, &["account", "codex-daemon", "status"]);
+        if status.contains("server-ready") && status.contains("renamed-b") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "server did not reuse login: {status}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
+    ok(home, &["account", "codex-daemon", "stop"]);
+    assert!(restarted.0.wait().unwrap().success());
 }
 
 #[test]
@@ -282,6 +312,9 @@ fn stuck_startup_allows_status_switch_rejection_and_stop() {
     fs::create_dir_all(home.join("bin")).unwrap();
     fs::write(home.join(".codex/auth.json"), auth("a", "default-a")).unwrap();
     ok(home, &["account", "add", "codex", "--id", "a"]);
+    fs::write(home.join(".codex/auth.json"), auth("b", "default-b")).unwrap();
+    ok(home, &["account", "add", "codex", "--id", "b"]);
+    fs::write(home.join(".codex/auth.json"), auth("a", "default-a")).unwrap();
     let fake = home.join("bin/codex");
     fs::write(
         &fake,
@@ -412,6 +445,28 @@ if args[:1] == ['app-server']:
     crashed.0.kill().unwrap();
     crashed.0.wait().unwrap();
     assert!(ok(home, &["account", "codex-daemon", "status"]).contains("\"recoveryRequired\":true"));
+    let registry_path = home.join(".config/aifuel/accounts.json");
+    let registry_before = fs::read(&registry_path).unwrap();
+    let auth_before = fs::read(home.join(".codex/auth.json")).unwrap();
+    let control = home.join(".config/aifuel/accounts/codex-daemon/control.sock");
+    for missing_control in [false, true] {
+        if missing_control {
+            fs::remove_file(&control).unwrap();
+        }
+        for args in [
+            vec!["account", "switch", "codex", "b"],
+            vec!["account", "remove", "codex", "b"],
+        ] {
+            let output = cmd(home, &args).output().unwrap();
+            assert!(!output.status.success(), "{args:?} unexpectedly succeeded");
+            assert!(String::from_utf8_lossy(&output.stderr).contains("recovery"));
+            assert_eq!(fs::read(&registry_path).unwrap(), registry_before);
+            assert_eq!(
+                fs::read(home.join(".codex/auth.json")).unwrap(),
+                auth_before
+            );
+        }
+    }
     let recovery = cmd(home, &["account", "codex-daemon", "serve"])
         .output()
         .unwrap();
