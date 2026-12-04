@@ -494,3 +494,42 @@ async fn copilot_collection_reads_the_signed_in_user_not_the_first_token() {
 
     assert_eq!(report.providers[0].account_id.as_deref(), Some("bob"));
 }
+
+#[tokio::test]
+async fn copilot_collection_sends_the_only_usable_token() {
+    let home = TestHome::new();
+    fs::create_dir_all(home.path.join(".copilot")).unwrap();
+    fs::write(home.path.join(".copilot/config.json"), r#"{"copilotTokens":{"https://github.com:aaa":" ","https://github.com:alice":"fake-alice-token"}}"#).unwrap();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let endpoint = format!("http://{}/", listener.local_addr().unwrap());
+    let server = thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = Vec::new();
+        let mut buffer = [0; 1024];
+        while !request.windows(4).any(|bytes| bytes == b"\r\n\r\n") {
+            let n = stream.read(&mut buffer).unwrap();
+            if n == 0 {
+                break;
+            }
+            request.extend_from_slice(&buffer[..n]);
+        }
+        let body =
+            r#"{"quota_snapshots":{"premium_interactions":{"entitlement":100,"remaining":40}}}"#;
+        write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+        String::from_utf8(request).unwrap()
+    });
+    let config = CollectionConfig {
+        copilot_user_url: endpoint.clone(),
+        copilot_token_url: endpoint,
+        ..CollectionConfig::default()
+    };
+    let monitoring = ProviderMonitoring::new(&home.path, config).unwrap();
+    let report = monitoring.collect_status().await;
+    let request = server.join().unwrap().to_ascii_lowercase();
+    assert!(request.contains("authorization: token fake-alice-token\r\n"));
+    assert_eq!(report.providers[0].account_id.as_deref(), Some("alice"));
+    assert_eq!(report.providers[0].status, ProviderStatus::Ok);
+}

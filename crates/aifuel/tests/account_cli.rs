@@ -192,7 +192,6 @@ fn autosave_reports_storage_failure_but_skips_a_busy_lock() {
     let accounts = support::ai_fuel_config_dir(home).join("accounts");
     fs::create_dir_all(&accounts).unwrap();
     let held = fs::File::create(accounts.join(".lock")).unwrap();
-    fs4::FileExt::try_lock(&held).unwrap();
 
     let busy = run(home, &["account", "current", "claude"]);
     assert!(busy.status.success());
@@ -200,6 +199,7 @@ fn autosave_reports_storage_failure_but_skips_a_busy_lock() {
 
     drop(held);
     fs::remove_file(accounts.join(".lock")).unwrap();
+    fs::remove_file(accounts.join(".lock-advisory")).unwrap();
     fs::remove_dir(&accounts).unwrap();
     fs::write(&accounts, "not a directory").unwrap();
     let failure = run(home, &["account", "current", "claude"]);
@@ -364,7 +364,6 @@ fn auto_retries_autosave_after_a_busy_lock() {
     let lock = support::ai_fuel_config_dir(home).join("accounts/.lock");
     fs::create_dir_all(lock.parent().unwrap()).unwrap();
     let held = fs::File::create(&lock).unwrap();
-    fs4::FileExt::try_lock(&held).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .env("HOME", home)
         .env("USERPROFILE", home)
@@ -387,6 +386,7 @@ fn auto_retries_autosave_after_a_busy_lock() {
         .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
     drop(held);
+    fs::remove_file(&lock).unwrap();
     let index = support::ai_fuel_config_dir(home).join("accounts.json");
     for _ in 0..30 {
         if index.exists() {
@@ -478,4 +478,33 @@ fn autosave_does_not_mix_claude_identities() {
             .join("accounts.json")
             .exists()
     );
+}
+
+#[test]
+fn legacy_index_rewrite_keeps_removed_account_dismissed() {
+    let directory = TestDirectory::new("legacy-index-rewrite");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    aifuel(home, &["account", "current", "claude"]);
+    aifuel(home, &["account", "remove", "claude", "ann"]);
+    let index = support::ai_fuel_config_dir(home).join("accounts.json");
+    let mut value: serde_json::Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
+    value.as_object_mut().unwrap().remove("dismissed");
+    fs::write(&index, serde_json::to_vec(&value).unwrap()).unwrap();
+    aifuel(home, &["account", "current", "claude"]);
+    assert!(profiles(home, "claude").is_empty());
+}
+
+#[test]
+fn migrating_dismissals_survives_an_unrelated_explicit_add() {
+    let directory = TestDirectory::new("account-dismissal-migration");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    let config = support::ai_fuel_config_dir(home);
+    fs::create_dir_all(&config).unwrap();
+    fs::write(config.join("accounts.json"), r#"{"schema_version":1,"accounts":[],"dismissed":[{"provider":"claude","identity":"u2"}]}"#).unwrap();
+    aifuel(home, &["account", "add", "claude"]);
+    sign_in(home, "u2", "bob@example.com");
+    aifuel(home, &["account", "current", "claude"]);
+    assert_eq!(profiles(home, "claude"), vec!["ann"]);
 }

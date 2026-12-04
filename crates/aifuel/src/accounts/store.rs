@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 
 const SCHEMA_VERSION: u32 = 1;
 const LOCK_WAIT: Duration = Duration::from_secs(10);
+const LOCK_STALE: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
@@ -87,11 +88,15 @@ pub struct Store {
 }
 
 /// Holds the accounts lock; released on drop.
-pub struct LockGuard(fs::File);
+pub struct LockGuard {
+    file: fs::File,
+    sentinel: PathBuf,
+}
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        let _ = FileExt::unlock(&self.0);
+        let _ = fs::remove_file(&self.sentinel);
+        let _ = FileExt::unlock(&self.file);
     }
 }
 
@@ -155,6 +160,7 @@ impl Store {
         let dir = self.config_dir.join("accounts");
         create_private_dir(&dir)?;
         let path = dir.join(".lock");
+        let advisory_path = dir.join(".lock-advisory");
         let mut options = fs::OpenOptions::new();
         options.read(true).write(true).create(true);
         #[cfg(unix)]
@@ -163,12 +169,53 @@ impl Store {
             options.mode(0o600);
         }
         let file = options
-            .open(&path)
-            .map_err(|error| format!("could not lock {}: {error}", path.display()))?;
+            .open(&advisory_path)
+            .map_err(|error| format!("could not lock {}: {error}", advisory_path.display()))?;
         let started = Instant::now();
         loop {
             match FileExt::try_lock(&file) {
-                Ok(()) => return Ok(Some(LockGuard(file))),
+                Ok(()) => {
+                    match fs::OpenOptions::new()
+                        .write(true)
+                        .create_new(true)
+                        .open(&path)
+                    {
+                        Ok(_) => {
+                            return Ok(Some(LockGuard {
+                                file,
+                                sentinel: path,
+                            }));
+                        }
+                        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                            let stale = fs::metadata(&path)
+                                .and_then(|meta| meta.modified())
+                                .ok()
+                                .and_then(|time| time.elapsed().ok())
+                                .is_some_and(|age| age > LOCK_STALE);
+                            if stale {
+                                match fs::remove_file(&path) {
+                                    Ok(()) => continue,
+                                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                                        continue;
+                                    }
+                                    Err(error) => {
+                                        return Err(format!(
+                                            "could not remove stale lock {}: {error}",
+                                            path.display()
+                                        ));
+                                    }
+                                }
+                            }
+                            if started.elapsed() >= wait {
+                                return Ok(None);
+                            }
+                            std::thread::sleep(Duration::from_millis(100));
+                        }
+                        Err(error) => {
+                            return Err(format!("could not lock {}: {error}", path.display()));
+                        }
+                    }
+                }
                 Err(TryLockError::WouldBlock) if started.elapsed() >= wait => return Ok(None),
                 Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
                 Err(TryLockError::Error(error)) => {
@@ -241,10 +288,26 @@ impl Store {
 
     pub(super) fn is_dismissed(&self, provider: Provider, identity: &str) -> Result<bool, String> {
         Ok(self
-            .load()?
-            .dismissed
+            .dismissed()?
             .iter()
             .any(|entry| entry.provider == provider && entry.identity == identity))
+    }
+
+    fn dismissed(&self) -> Result<Vec<Dismissed>, String> {
+        let path = self.config_dir.join("accounts/dismissed.json");
+        match fs::read_to_string(&path) {
+            Ok(text) => serde_json::from_str(&text)
+                .map_err(|error| format!("{} is invalid: {error}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+                Ok(self.load()?.dismissed)
+            }
+            Err(error) => Err(format!("could not read {}: {error}", path.display())),
+        }
+    }
+
+    fn save_dismissed(&self, dismissed: &[Dismissed]) -> Result<(), String> {
+        let bytes = serde_json::to_vec_pretty(dismissed).map_err(|error| error.to_string())?;
+        write_private(&self.config_dir.join("accounts/dismissed.json"), &bytes)
     }
 
     /// Register `login`, or refresh the stored snapshot when the same
@@ -256,9 +319,10 @@ impl Store {
         requested_id: Option<&str>,
     ) -> Result<(Account, AddOutcome), String> {
         let mut index = self.load()?;
-        index
-            .dismissed
-            .retain(|entry| entry.provider != provider || entry.identity != login.identity);
+        let mut dismissed = self.dismissed()?;
+        self.save_dismissed(&dismissed)?;
+        dismissed.retain(|entry| entry.provider != provider || entry.identity != login.identity);
+        index.dismissed.clear();
         let existing = index
             .accounts
             .iter()
@@ -303,6 +367,7 @@ impl Store {
         };
         self.write_profile(&account, login)?;
         self.save(&index)?;
+        self.save_dismissed(&dismissed)?;
         Ok((account, outcome))
     }
 
@@ -324,16 +389,18 @@ impl Store {
             .position(|account| account.provider == provider && account.id == id)
             .expect("found account is in the index");
         let account = index.accounts.remove(position);
-        if !index
-            .dismissed
+        let mut dismissed = self.dismissed()?;
+        if !dismissed
             .iter()
             .any(|entry| entry.provider == provider && entry.identity == account.identity)
         {
-            index.dismissed.push(Dismissed {
+            dismissed.push(Dismissed {
                 provider,
                 identity: account.identity.clone(),
             });
         }
+        self.save_dismissed(&dismissed)?;
+        index.dismissed.clear();
         self.save(&index)?;
         let dir = self.profile_dir(provider, &id);
         if dir.exists() {
