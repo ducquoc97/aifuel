@@ -5,6 +5,7 @@ fn pending_claude_does_not_hide_other_providers() {
     let directory = TestDirectory::new("account-cli-pending-isolation");
     let home = directory.path();
     sign_in(home, "ua", "ann@example.com");
+    aifuel(home, &["account", "add", "claude"]);
     fs::write(
         home.join(".claude/.credentials.json.aifuel-pending"),
         b"pending",
@@ -19,6 +20,7 @@ fn pending_claude_does_not_hide_other_providers() {
             .env("APPDATA", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("AIFUEL_ACCOUNT_AUTOSAVE", "0")
+            .env("AIFUEL_CLAUDE_USAGE_URL", "http://127.0.0.1:1")
             .env("AIFUEL_COPILOT_USER_URL", "http://127.0.0.1:1")
             .env("AIFUEL_COPILOT_TOKEN_URL", "http://127.0.0.1:1")
             .env_remove("CLAUDE_CONFIG_DIR")
@@ -38,6 +40,11 @@ fn pending_claude_does_not_hide_other_providers() {
                 .contains("copilot")
         );
         assert!(String::from_utf8_lossy(&output.stderr).contains("repair-claude"));
+        let stdout = String::from_utf8_lossy(&output.stdout).to_lowercase();
+        assert!(stdout.contains("active = unknown (see warning)"), "{stdout}");
+        if args[1] == "list" {
+            assert!(stdout.contains("ann@example.com"), "{stdout}");
+        }
     }
     let targeted = run(home, &["account", "current", "claude"]);
     assert!(!targeted.status.success());

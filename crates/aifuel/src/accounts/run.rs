@@ -29,6 +29,7 @@ const EXHAUSTED_REMAINING: f64 = 0.5;
 const MAX_RELAUNCHES: u32 = 5;
 const TERMINATE_GRACE: Duration = Duration::from_secs(5);
 const SESSION_PROBE: Duration = Duration::from_secs(2);
+const SESSION_IS_DEFAULT: &str = "the session account is now the default login; stop the default session before reconciling these credentials";
 
 pub(super) struct Request {
     id: Option<String>,
@@ -360,7 +361,7 @@ impl<'a> Session<'a> {
         match owner {
             Some(account) => {
                 if is_default(self.store, &account)? {
-                    return Err("the session account is now the default login; stop the default session before reconciling these credentials".to_owned());
+                    return Err(SESSION_IS_DEFAULT.to_owned());
                 }
                 if account.provider == Provider::Claude {
                     super::spec::recover_claude_write(
@@ -529,7 +530,7 @@ impl<'a> Session<'a> {
                 _ = ticks.tick() => {
                     match self.sync_back() {
                         Ok(()) => {},
-                        Err(error) if error == super::quota::QUOTA_BUSY || error.starts_with("the session account is now the default login") => continue,
+                        Err(error) if error == super::quota::QUOTA_BUSY || error == SESSION_IS_DEFAULT => continue,
                         Err(error) => return Err(error),
                     }
                     cooldown = cooldown.saturating_sub(1);

@@ -195,20 +195,20 @@ fn list(args: &[String]) -> Result<u8, String> {
         return Ok(0);
     }
     let states = active_states(&store, None)?;
-    let any_login = states.iter().any(|(_, state)| *state != Active::SignedOut);
+    let any_login = states.iter().any(|(_, state)| state.as_ref() != Some(&Active::SignedOut));
     if views.is_empty() && !any_login {
         println!("No accounts registered. Run `aifuel account add claude`, `codex` or `copilot`.");
         return Ok(0);
     }
     for (provider, state) in &states {
         let mine: Vec<&AccountView> = views.iter().filter(|v| v.provider == *provider).collect();
-        if mine.is_empty() && *state == Active::SignedOut {
+        if mine.is_empty() && state.as_ref() == Some(&Active::SignedOut) {
             continue;
         }
         println!(
             "{}: active = {}",
             provider.spec().name,
-            describe_active(*provider, state)
+            state.as_ref().map_or_else(|| "unknown (see warning)".to_owned(), |s| describe_active(*provider, s))
         );
         for view in mine {
             print_view(view);
@@ -239,15 +239,18 @@ pub(super) fn autosave(store: &Store, only: Option<Provider>, previous: &[String
 }
 
 /// Every provider's default-login state, skipping none (callers filter).
-fn active_states(store: &Store, only: Option<Provider>) -> Result<Vec<(Provider, Active)>, String> {
+fn active_states(store: &Store, only: Option<Provider>) -> Result<Vec<(Provider, Option<Active>)>, String> {
     let mut states = Vec::new();
     for provider in PROVIDERS
         .into_iter()
         .filter(|p| only.is_none_or(|v| v == *p))
     {
         match store.active_state(provider) {
-            Ok(state) => states.push((provider, state)),
-            Err(error) if only.is_none() => eprintln!("aifuel: {}: {error}", provider.as_str()),
+            Ok(state) => states.push((provider, Some(state))),
+            Err(error) if only.is_none() => {
+                eprintln!("aifuel: {}: {error}", provider.as_str());
+                states.push((provider, None));
+            }
             Err(error) => return Err(error),
         }
     }
@@ -277,11 +280,11 @@ fn current(args: &[String]) -> Result<u8, String> {
     let has_accounts = store.load()?.accounts;
     for (provider, state) in active_states(&store, only)? {
         let known = has_accounts.iter().any(|a| a.provider == provider);
-        if only.is_some() || known || state != Active::SignedOut {
+        if only.is_some() || known || state.as_ref() != Some(&Active::SignedOut) {
             println!(
                 "{}: active = {}",
                 provider.as_str(),
-                describe_active(provider, &state)
+                state.as_ref().map_or_else(|| "unknown (see warning)".to_owned(), |s| describe_active(provider, s))
             );
         }
     }
