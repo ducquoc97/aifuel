@@ -1,5 +1,6 @@
 #![cfg(unix)]
 #[allow(dead_code)]
+#[path = "../support/mod.rs"]
 mod support;
 use std::{
     fs,
@@ -88,12 +89,24 @@ fn concurrent_default_and_run_preserve_rotated_grant() {
         thread::sleep(Duration::from_millis(20));
     }
     assert!(started.exists());
-    must(home, &["account", "switch", "claude", "alice"]);
+    must(
+        home,
+        &[
+            "account",
+            "switch",
+            "claude",
+            "alice",
+            "--offline-confirmed",
+        ],
+    );
     fs::write(&proceed, "go").unwrap();
     let out = child.wait_with_output().unwrap();
     assert!(!out.status.success());
     assert!(String::from_utf8_lossy(&out.stderr).contains("session data retained"));
-    must(home, &["account", "switch", "claude", "bob"]);
+    must(
+        home,
+        &["account", "switch", "claude", "bob", "--offline-confirmed"],
+    );
     let runs = home.join(".config/aifuel/accounts/runs");
     let run = fs::read_dir(runs).unwrap().next().unwrap().unwrap().path();
     let scratch = fs::read_to_string(run.join(".credentials.json")).unwrap();

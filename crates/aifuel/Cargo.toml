@@ -18,6 +18,8 @@ aifuel-runtime = { path = "../aifuel-runtime", version = "0.1" }
 base64 = "0.22"
 chrono.workspace = true
 fs4 = "1.1"
+getrandom = "0.4"
+hmac = "0.13"
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -27,3 +29,11 @@ tokio.workspace = true
 
 [dev-dependencies]
 toml_edit = "0.25.15"
+
+[[test]]
+name = "account_cli"
+path = "tests/account/cli.rs"
+
+[[test]]
+name = "account_rotation"
+path = "tests/account/rotation.rs"

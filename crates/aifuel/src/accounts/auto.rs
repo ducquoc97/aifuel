@@ -80,6 +80,14 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         }
         index += 1;
     }
+    if provider == Some(Provider::Claude) {
+        return Err("automatic Claude switching is disabled; stop Claude and all credential writers and switch manually with --offline-confirmed".to_owned());
+    }
+    if provider.is_none() {
+        eprintln!(
+            "aifuel: automatic Claude switching is disabled; switch manually after stopping Claude and all credential writers"
+        );
+    }
     let store = Store::from_environment()?;
     let threshold = match threshold {
         Some(value) => value,
@@ -91,7 +99,7 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         warnings = autosave(&store, provider, &warnings);
         for candidate in PROVIDERS
             .into_iter()
-            .filter(|p| provider.is_none_or(|only| only == *p))
+            .filter(|p| *p != Provider::Claude && provider.is_none_or(|only| only == *p))
         {
             if let Err(error) = tick(&runtime, &store, candidate, threshold) {
                 eprintln!("aifuel: auto {}: {error}", candidate.as_str());
@@ -132,7 +140,7 @@ fn tick(
                 .ok_or("selected account is missing from quota results")?
                 .identity
                 .as_str();
-            let report = switch::switch_checked(store, provider, &id, Some(identity))?;
+            let report = switch::switch_checked(store, provider, &id, Some(identity), false)?;
             if let Some(saved) = &report.saved {
                 println!(
                     "{}: saved the current login as {} ({}) before switching",
