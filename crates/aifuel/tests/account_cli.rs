@@ -26,6 +26,8 @@ fn sign_in(home: &Path, uuid: &str, email: &str) {
 fn run(home: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("APPDATA", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("AIFUEL_CLAUDE_USAGE_URL", "http://127.0.0.1:1")
         .env_remove("AIFUEL_ACCOUNT_AUTOSAVE")
@@ -61,6 +63,8 @@ fn the_active_account_is_named_even_before_it_is_saved_and_switch_reports_both_s
     let unsaved = String::from_utf8_lossy(
         &Command::new(env!("CARGO_BIN_EXE_aifuel"))
             .env("HOME", home)
+            .env("USERPROFILE", home)
+            .env("APPDATA", home)
             .env("XDG_CONFIG_HOME", home.join(".config"))
             .env("AIFUEL_ACCOUNT_AUTOSAVE", "0")
             .env_remove("CLAUDE_CONFIG_DIR")
@@ -114,7 +118,8 @@ fn switching_away_from_an_unsaved_login_saves_it_first_and_switching_back_restor
         "{switched}"
     );
     assert!(
-        home.join(".config/aifuel/accounts/claude/ann/.credentials.json")
+        support::ai_fuel_config_dir(home)
+            .join("accounts/claude/ann/.credentials.json")
             .exists()
     );
     assert_ne!(fs::read(&credentials).unwrap(), original);
@@ -133,7 +138,11 @@ fn a_failed_save_aborts_the_switch_and_leaves_the_login_untouched() {
     let credentials = home.join(".claude/.credentials.json");
     let original = fs::read(&credentials).unwrap();
     // A file where ann's profile directory must go makes the save fail.
-    fs::write(home.join(".config/aifuel/accounts/claude/ann"), "").unwrap();
+    fs::write(
+        support::ai_fuel_config_dir(home).join("accounts/claude/ann"),
+        "",
+    )
+    .unwrap();
 
     let output = run(home, &["account", "switch", "bob"]);
     assert!(!output.status.success());
@@ -159,14 +168,18 @@ fn sign_in_copilot(home: &Path, user: &str) {
 }
 
 fn profiles(home: &Path, provider: &str) -> Vec<String> {
-    let mut names: Vec<String> = fs::read_dir(home.join(".config/aifuel/accounts").join(provider))
-        .map(|entries| {
-            entries
-                .flatten()
-                .map(|entry| entry.file_name().to_string_lossy().into_owned())
-                .collect()
-        })
-        .unwrap_or_default();
+    let mut names: Vec<String> = fs::read_dir(
+        support::ai_fuel_config_dir(home)
+            .join("accounts")
+            .join(provider),
+    )
+    .map(|entries| {
+        entries
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .collect()
+    })
+    .unwrap_or_default();
     names.sort();
     names
 }
@@ -176,7 +189,7 @@ fn autosave_reports_storage_failure_but_skips_a_busy_lock() {
     let directory = TestDirectory::new("account-autosave-lock");
     let home = directory.path();
     sign_in(home, "u1", "ann@example.com");
-    let accounts = home.join(".config/aifuel/accounts");
+    let accounts = support::ai_fuel_config_dir(home).join("accounts");
     fs::create_dir_all(&accounts).unwrap();
     fs::write(accounts.join(".lock"), "held").unwrap();
 
@@ -248,6 +261,8 @@ fn the_opt_out_variable_keeps_the_login_unsaved() {
 
     let output = Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("APPDATA", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("AIFUEL_ACCOUNT_AUTOSAVE", "0")
         .env_remove("CLAUDE_CONFIG_DIR")
@@ -263,8 +278,12 @@ fn a_failed_autosave_warns_and_the_list_still_prints() {
     let directory = TestDirectory::new("account-autosave-fails");
     let home = directory.path();
     sign_in(home, "u1", "ann@example.com");
-    fs::create_dir_all(home.join(".config/aifuel/accounts/claude")).unwrap();
-    fs::write(home.join(".config/aifuel/accounts/claude/ann"), "").unwrap();
+    fs::create_dir_all(support::ai_fuel_config_dir(home).join("accounts/claude")).unwrap();
+    fs::write(
+        support::ai_fuel_config_dir(home).join("accounts/claude/ann"),
+        "",
+    )
+    .unwrap();
 
     let output = run(home, &["account", "current", "claude"]);
     assert!(output.status.success());
@@ -309,9 +328,17 @@ fn current_only_saves_the_selected_provider() {
     let home = directory.path();
     sign_in(home, "u1", "ann@example.com");
     aifuel(home, &["account", "current", "codex"]);
-    assert!(!home.join(".config/aifuel/accounts.json").exists());
+    assert!(
+        !support::ai_fuel_config_dir(home)
+            .join("accounts.json")
+            .exists()
+    );
     aifuel(home, &["account", "current", "claude"]);
-    assert!(home.join(".config/aifuel/accounts.json").exists());
+    assert!(
+        support::ai_fuel_config_dir(home)
+            .join("accounts.json")
+            .exists()
+    );
 }
 
 #[test]
@@ -320,7 +347,11 @@ fn empty_identity_is_not_saved() {
     let home = directory.path();
     sign_in(home, " ", "ann@example.com");
     aifuel(home, &["account", "current", "claude"]);
-    assert!(!home.join(".config/aifuel/accounts.json").exists());
+    assert!(
+        !support::ai_fuel_config_dir(home)
+            .join("accounts.json")
+            .exists()
+    );
 }
 
 #[test]
@@ -328,11 +359,13 @@ fn auto_retries_autosave_after_a_busy_lock() {
     let directory = TestDirectory::new("account-auto-retry");
     let home = directory.path();
     sign_in(home, "u1", "ann@example.com");
-    let lock = home.join(".config/aifuel/accounts/.lock");
+    let lock = support::ai_fuel_config_dir(home).join("accounts/.lock");
     fs::create_dir_all(lock.parent().unwrap()).unwrap();
     fs::write(&lock, "busy").unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .env("HOME", home)
+        .env("USERPROFILE", home)
+        .env("APPDATA", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
         .env("AIFUEL_CLAUDE_USAGE_URL", "http://127.0.0.1:1")
         .env_remove("AIFUEL_ACCOUNT_AUTOSAVE")
@@ -351,7 +384,7 @@ fn auto_retries_autosave_after_a_busy_lock() {
         .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
     fs::remove_file(lock).unwrap();
-    let index = home.join(".config/aifuel/accounts.json");
+    let index = support::ai_fuel_config_dir(home).join("accounts.json");
     for _ in 0..30 {
         if index.exists() {
             break;
@@ -362,4 +395,62 @@ fn auto_retries_autosave_after_a_busy_lock() {
     child.kill().unwrap();
     child.wait().unwrap();
     assert!(saved, "auto did not retry saving after lock was released");
+}
+
+#[test]
+fn autosave_requires_a_nonempty_provider_credential() {
+    let directory = TestDirectory::new("account-empty-token");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    fs::write(
+        home.join(".claude/.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":" "}}"#,
+    )
+    .unwrap();
+    aifuel(home, &["account", "current", "claude"]);
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    fs::write(
+        home.join(".codex/auth.json"),
+        r#"{"tokens":{"account_id":"account","access_token":""}}"#,
+    )
+    .unwrap();
+    aifuel(home, &["account", "current", "codex"]);
+    assert!(
+        !support::ai_fuel_config_dir(home)
+            .join("accounts.json")
+            .exists()
+    );
+}
+
+#[test]
+fn autosave_does_not_save_a_different_copilot_user() {
+    let directory = TestDirectory::new("account-copilot-mismatch");
+    let home = directory.path();
+    fs::create_dir_all(home.join(".copilot")).unwrap();
+    let path = home.join(".copilot/config.json");
+    for config in [
+        r#"{"lastLoggedInUser":{"host":"https://github.com","login":"cindy"},"copilotTokens":{"https://github.com:alice":"token"}}"#,
+        r#"{"lastLoggedInUser":{"host":"https://github.com","login":""},"copilotTokens":{"https://github.com:alice":"token"}}"#,
+        r#"{"lastLoggedInUser":{"host":"https://github.com","login":"alice"},"copilotTokens":{"https://github.com:alice":""}}"#,
+        r#"{"copilotTokens":{"https://github.com:alice":"token","https://github.com:bob":"token"}}"#,
+    ] {
+        fs::write(&path, config).unwrap();
+        aifuel(home, &["account", "current", "copilot"]);
+        assert!(
+            !support::ai_fuel_config_dir(home)
+                .join("accounts.json")
+                .exists()
+        );
+    }
+    fs::write(
+        &path,
+        r#"{"copilotTokens":{"https://github.com:alice":"token"}}"#,
+    )
+    .unwrap();
+    aifuel(home, &["account", "current", "copilot"]);
+    assert!(
+        support::ai_fuel_config_dir(home)
+            .join("accounts.json")
+            .exists()
+    );
 }

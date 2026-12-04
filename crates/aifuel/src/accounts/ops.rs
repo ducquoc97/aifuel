@@ -63,13 +63,79 @@ fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>,
         return Ok(None);
     };
     let spec = provider.spec();
-    let login = spec.read_login(&spec.default_layout(store.home()))?;
+    let layout = spec.default_layout(store.home());
+    let login = spec.read_login(&layout)?;
+    if !has_active_credential(provider, &layout, &login) {
+        return Ok(None);
+    }
     if store.is_dismissed(provider, &login.identity)? {
         return Ok(None);
     }
     // add_login dedupes by identity, so a concurrent save is only refreshed.
     let (account, outcome) = store.add_login(provider, &login, None)?;
     Ok((outcome == AddOutcome::Added).then_some(account))
+}
+
+fn has_active_credential(provider: Provider, layout: &Layout, login: &super::spec::Login) -> bool {
+    let nonempty = |value: Option<&serde_json::Value>| {
+        value
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|s| !s.trim().is_empty())
+    };
+    match provider {
+        Provider::Claude | Provider::Codex => {
+            let Ok(value) = serde_json::from_slice::<serde_json::Value>(&login.credentials) else {
+                return false;
+            };
+            match provider {
+                Provider::Claude => nonempty(value.pointer("/claudeAiOauth/accessToken")),
+                Provider::Codex => nonempty(value.pointer("/tokens/access_token")),
+                Provider::Copilot => unreachable!(),
+            }
+        }
+        Provider::Copilot => {
+            let Ok(raw) = std::fs::read_to_string(&layout.credentials) else {
+                return false;
+            };
+            let Ok(config) = aifuel_providers::parse_copilot_config(&raw) else {
+                return false;
+            };
+            let Some(tokens) = config
+                .get("copilotTokens")
+                .and_then(serde_json::Value::as_object)
+            else {
+                return false;
+            };
+            let valid: Vec<_> = tokens
+                .iter()
+                .filter(|(key, value)| {
+                    key.rsplit_once(':').is_some_and(|(host, name)| {
+                        !host.trim().is_empty() && !name.trim().is_empty()
+                    }) && nonempty(Some(value))
+                })
+                .map(|(key, _)| key.as_str())
+                .collect();
+            let active = match config.get("lastLoggedInUser") {
+                Some(user) if !user.is_null() => {
+                    let host = user
+                        .get("host")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    let name = user
+                        .get("login")
+                        .and_then(serde_json::Value::as_str)
+                        .unwrap_or("");
+                    if host.trim().is_empty() || name.trim().is_empty() {
+                        return false;
+                    }
+                    format!("{host}:{name}")
+                }
+                _ if valid.len() == 1 => valid[0].to_owned(),
+                _ => return false,
+            };
+            valid.contains(&active.as_str()) && login.identity == active
+        }
+    }
 }
 
 /// Register a credential snapshot file (Codex `auth.json`, Claude
