@@ -589,6 +589,42 @@ fn switch_refuses_to_overwrite_unreadable_or_conflicting_credentials() {
     assert!(switch(&store, Provider::Codex, &target.id).is_ok());
 }
 
+#[test]
+fn switch_to_claude_profile_without_metadata_drops_stale_metadata_only() {
+    let store = scratch();
+    let home = store.home();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    fs::write(
+        home.join(".claude/.credentials.json"),
+        json!({"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}).to_string(),
+    )
+    .unwrap();
+    let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    switch(&store, Provider::Claude, &bob.id).unwrap();
+    let metadata = read(home.join(".claude.json"));
+    assert!(metadata.get("oauthAccount").is_none());
+    assert_eq!(metadata["numStartups"], 7);
+    assert_eq!(store.active(Provider::Claude).unwrap().unwrap().id, bob.id);
+}
+
+#[test]
+fn switch_from_copilot_signed_out_settings_preserves_them() {
+    let store = scratch();
+    write_copilot_config(&store, "alice");
+    let (alice, _) = snapshot_default(&store, Provider::Copilot, None).unwrap();
+    let path = store.home().join(".copilot/config.json");
+    fs::write(
+        &path,
+        r#"{"trustedFolders":["/example"],"copilotTokens":{},"authTokens":{}}"#,
+    )
+    .unwrap();
+    switch(&store, Provider::Copilot, &alice.id).unwrap();
+    let config = read(path);
+    assert_eq!(config["trustedFolders"], json!(["/example"]));
+    assert_eq!(config["lastLoggedInUser"]["login"], "alice");
+}
+
 fn two_providers_sharing_an_id() -> Store {
     let store = scratch();
     write_claude_login(&store, "u1", "a@example.com", "a1");

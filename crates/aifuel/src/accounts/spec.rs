@@ -317,19 +317,23 @@ pub fn claude_login(
 /// constantly, so everything else is carried over untouched.
 fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
     write_private(&layout.credentials, &login.credentials)?;
-    let Some(account) = &login.oauth_account else {
+    if login.oauth_account.is_none() && !layout.identity.exists() {
         return Ok(());
-    };
+    }
     let mut config = if layout.identity.exists() {
         read_json(&layout.identity)?
     } else {
         // A fresh profile skips Claude's first-run onboarding.
         json!({ "hasCompletedOnboarding": true })
     };
-    config
+    let object = config
         .as_object_mut()
-        .ok_or_else(|| format!("{} is not a JSON object", layout.identity.display()))?
-        .insert("oauthAccount".to_owned(), account.clone());
+        .ok_or_else(|| format!("{} is not a JSON object", layout.identity.display()))?;
+    if let Some(account) = &login.oauth_account {
+        object.insert("oauthAccount".to_owned(), account.clone());
+    } else {
+        object.remove("oauthAccount");
+    }
     let bytes = serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?;
     write_private(&layout.identity, &bytes)
 }

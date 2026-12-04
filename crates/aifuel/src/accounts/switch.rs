@@ -32,6 +32,12 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
         Ok(login) => Some(login),
         Err(error) => match layout.credentials.try_exists() {
             Ok(false) => None,
+            Ok(true)
+                if provider == Provider::Copilot
+                    && super::copilot::signed_out_config(&layout.credentials) =>
+            {
+                None
+            }
             Ok(true) => {
                 return Err(format!(
                     "could not safely read the current {} login: {error}; nothing was changed",

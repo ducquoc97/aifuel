@@ -10,6 +10,24 @@ use serde_json::{Map, Value, json};
 
 const TOKEN_MAPS: [&str; 2] = ["copilotTokens", "authTokens"];
 
+pub(super) fn signed_out_config(path: &std::path::Path) -> bool {
+    let Ok(raw) = std::fs::read_to_string(path) else {
+        return false;
+    };
+    let Ok(config) = parse_copilot_config(&raw) else {
+        return false;
+    };
+    let Some(object) = config.as_object() else {
+        return false;
+    };
+    object.get("lastLoggedInUser").is_none_or(Value::is_null)
+        && TOKEN_MAPS.iter().all(|key| {
+            object
+                .get(*key)
+                .is_none_or(|value| value.as_object().is_some_and(|map| map.is_empty()))
+        })
+}
+
 pub fn read_login(layout: &Layout) -> Result<Login, String> {
     let path = &layout.credentials;
     let raw = std::fs::read_to_string(path)
