@@ -289,6 +289,15 @@ pub fn claude_login(
             .filter(|value| !value.trim().is_empty())
             .map(str::to_owned)
     };
+    if let (Some(metadata_id), Some(token_id)) = (
+        text(account.as_ref(), "accountUuid"),
+        text(Some(oauth), "accountUuid"),
+    ) && metadata_id != token_id
+    {
+        return Err(
+            "Claude account metadata does not match the active login credential".to_owned(),
+        );
+    }
     let identity = text(account.as_ref(), "accountUuid")
         .or_else(|| text(Some(oauth), "accountUuid"))
         .ok_or_else(|| {
@@ -334,6 +343,18 @@ fn read_codex(layout: &Layout) -> Result<Login, String> {
             layout.credentials.display()
         )
     })?;
+    if parsed
+        .get("auth_mode")
+        .is_some_and(|mode| !mode.is_null() && mode.as_str() != Some("chatgpt"))
+        || parsed
+            .get("OPENAI_API_KEY")
+            .is_some_and(|key| !key.is_null())
+    {
+        return Err(format!(
+            "{} is not an unambiguous ChatGPT login",
+            layout.credentials.display()
+        ));
+    }
     let tokens = parsed
         .get("tokens")
         .filter(|tokens| tokens.is_object())

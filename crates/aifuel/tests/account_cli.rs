@@ -481,6 +481,48 @@ fn autosave_does_not_mix_claude_identities() {
 }
 
 #[test]
+fn saved_claude_account_is_not_active_when_credential_identity_changes() {
+    let directory = TestDirectory::new("saved-claude-identity-mismatch");
+    let home = directory.path();
+    sign_in(home, "ann", "ann@example.com");
+    aifuel(home, &["account", "current", "claude"]);
+    fs::write(
+        home.join(".claude/.credentials.json"),
+        r#"{"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake"}}"#,
+    )
+    .unwrap();
+    let current = aifuel(home, &["account", "current", "claude"]);
+    assert!(!current.contains("active: ann"), "{current}");
+    let output = aifuel(home, &["account", "list", "--json"]);
+    let json: serde_json::Value = serde_json::from_str(&output).unwrap();
+    assert!(!json.to_string().contains("\"active\":true"));
+}
+
+#[test]
+fn autosave_rejects_codex_api_key_and_accepts_legacy_oauth() {
+    let directory = TestDirectory::new("codex-mixed-auth");
+    let home = directory.path();
+    fs::create_dir_all(home.join(".codex")).unwrap();
+    let path = home.join(".codex/auth.json");
+    for fixture in [
+        r#"{"auth_mode":"apikey","OPENAI_API_KEY":"fake-key","tokens":{"account_id":"user","access_token":"fake-oauth"}}"#,
+        r#"{"auth_mode":"chatgpt","OPENAI_API_KEY":"fake-key","tokens":{"account_id":"user","access_token":"fake-oauth"}}"#,
+        r#"{"OPENAI_API_KEY":"fake-key","tokens":{"account_id":"user","access_token":"fake-oauth"}}"#,
+    ] {
+        fs::write(&path, fixture).unwrap();
+        aifuel(home, &["account", "current", "codex"]);
+        assert!(profiles(home, "codex").is_empty());
+    }
+    fs::write(
+        &path,
+        r#"{"tokens":{"account_id":"user","access_token":"fake-oauth"}}"#,
+    )
+    .unwrap();
+    aifuel(home, &["account", "current", "codex"]);
+    assert_eq!(profiles(home, "codex"), ["user"]);
+}
+
+#[test]
 fn legacy_index_rewrite_keeps_removed_account_dismissed() {
     let directory = TestDirectory::new("legacy-index-rewrite");
     let home = directory.path();
