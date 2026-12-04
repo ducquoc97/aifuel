@@ -270,6 +270,11 @@ impl Store {
 
     pub fn active_state(&self, provider: Provider) -> Result<Active, String> {
         let spec = provider.spec();
+        if provider == Provider::Claude
+            && super::spec::claude_write_pending(&spec.default_layout(&self.home))?
+        {
+            return Err("an interrupted Claude account write requires recovery; stop Claude and all other writers, then run `aifuel account repair-claude --help`".to_owned());
+        }
         let Ok(login) = spec.read_login(&spec.default_layout(&self.home)) else {
             return Ok(Active::SignedOut);
         };
@@ -343,7 +348,7 @@ impl Store {
             None => {
                 let id = match requested_id {
                     Some(id) => validate_id(id)?,
-                    None => unique_id(&index, provider, &login.label),
+                    None => unique_id(self, &index, provider, &login.label)?,
                 };
                 if index
                     .accounts
@@ -356,20 +361,20 @@ impl Store {
                     ));
                 }
                 let profile = self.profile_dir(provider, &id);
-                match profile.try_exists() {
-                    Ok(true) => {
+                match std::fs::symlink_metadata(&profile) {
+                    Ok(_) => {
                         return Err(format!(
                             "account profile {} already exists but is not registered",
                             profile.display()
                         ));
                     }
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
                     Err(error) => {
                         return Err(format!(
                             "cannot check account profile {}: {error}",
                             profile.display()
                         ));
                     }
-                    Ok(false) => {}
                 }
                 let account = Account {
                     provider,
@@ -391,6 +396,9 @@ impl Store {
         let spec = account.provider.spec();
         let dir = self.profile_dir(account.provider, &account.id);
         create_private_dir(&dir)?;
+        if account.provider == Provider::Claude {
+            super::spec::recover_claude_write(&spec.profile_layout(&dir))?;
+        }
         spec.write_login(&spec.profile_layout(&dir), login)
     }
 
@@ -458,30 +466,50 @@ fn slug(text: &str, max: usize) -> String {
 
 /// A readable id from the email: the part before `@`, then (on a clash)
 /// `name-company`, then a counter.
-fn unique_id(index: &Index, provider: Provider, label: &str) -> String {
+fn unique_id(
+    store: &Store,
+    index: &Index,
+    provider: Provider,
+    label: &str,
+) -> Result<String, String> {
     let (local, domain) = label.split_once('@').unwrap_or((label, ""));
     let base = match slug(local, 24) {
         base if base.is_empty() => "account".to_owned(),
         base => base,
     };
-    let taken = |id: &str| {
-        index
+    let taken = |id: &str| -> Result<bool, String> {
+        if index
             .accounts
             .iter()
             .any(|account| account.provider == provider && account.id == id)
+        {
+            return Ok(true);
+        }
+        let profile = store.profile_dir(provider, id);
+        match std::fs::symlink_metadata(&profile) {
+            Ok(_) => Ok(true),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+            Err(error) => Err(format!(
+                "cannot check account profile {}: {error}",
+                profile.display()
+            )),
+        }
     };
-    if !taken(&base) {
-        return base;
+    if !taken(&base)? {
+        return Ok(base);
     }
     let company = slug(domain.split('.').next().unwrap_or(""), 15);
     if !company.is_empty() {
         let candidate = format!("{}-{company}", slug(&base, 16));
-        if !taken(&candidate) {
-            return candidate;
+        if !taken(&candidate)? {
+            return Ok(candidate);
         }
     }
-    (2..)
-        .map(|n| format!("{base}-{n}"))
-        .find(|id| !taken(id))
-        .expect("an unbounded range yields a free id")
+    for n in 2.. {
+        let candidate = format!("{base}-{n}");
+        if !taken(&candidate)? {
+            return Ok(candidate);
+        }
+    }
+    unreachable!("an unbounded range yields a free id")
 }

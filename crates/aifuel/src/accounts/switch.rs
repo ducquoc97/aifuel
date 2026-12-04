@@ -2,11 +2,12 @@
 
 use super::fsutil::write_private;
 use super::spec::Provider;
-use super::store::{Account, Store};
+use super::store::{Account, Active, Store};
 use std::fs;
 
 pub struct SwitchReport {
     pub target: Account,
+    pub before: Active,
     /// The registered account that was active before, if any.
     pub previous: Option<Account>,
     pub already_active: bool,
@@ -20,11 +21,36 @@ pub struct SwitchReport {
 /// harness may have refreshed (rotated) its tokens while it was the default;
 /// the profile must hold the latest grant or the account would be locked out.
 pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
+    switch_checked(store, provider, id, None)
+}
+
+pub(super) fn switch_checked(
+    store: &Store,
+    provider: Provider,
+    id: &str,
+    expected_identity: Option<&str>,
+) -> Result<SwitchReport, String> {
     let _lock = store.lock()?;
     let target = store.find(provider, id)?;
-    let target_login = store.read_profile(&target)?;
+    if expected_identity.is_some_and(|identity| identity != target.identity) {
+        return Err("the selected account changed; select it again".to_owned());
+    }
     let spec = provider.spec();
     let layout = spec.default_layout(store.home());
+    if provider == Provider::Claude {
+        super::spec::recover_claude_write(&layout)?;
+        super::spec::recover_claude_write(
+            &spec.profile_layout(&store.profile_dir(provider, &target.id)),
+        )?;
+    }
+    let target_login = store.read_profile(&target)?;
+    if target_login.identity != target.identity {
+        return Err(
+            "the selected account's profile does not match its identity; nothing was changed"
+                .to_owned(),
+        );
+    }
+    let before = store.active_state(provider)?;
 
     let mut previous = None;
     let mut saved = None;
@@ -73,6 +99,7 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
             if account.id == target.id {
                 return Ok(SwitchReport {
                     target,
+                    before,
                     previous,
                     already_active: true,
                     saved,
@@ -94,6 +121,7 @@ pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchRepor
     spec.write_login(&layout, &target_login)?;
     Ok(SwitchReport {
         target,
+        before,
         previous,
         already_active: false,
         saved,

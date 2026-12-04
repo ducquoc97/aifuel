@@ -40,11 +40,11 @@ pub fn decide(views: &[AccountView], provider: Provider, threshold: f64) -> Deci
 }
 
 /// The id of the best account other than the active one.
-pub fn best_other(store: &Store, provider: Provider) -> Result<String, String> {
+pub fn best_other(store: &Store, provider: Provider) -> Result<(String, String), String> {
     let views = runtime()?.block_on(collect_views(store, Some(provider), false))?;
     let others = candidates(&views, provider, false);
     pick_best(&others)
-        .map(|best| best.id.clone())
+        .map(|best| (best.id.clone(), best.identity.clone()))
         .ok_or_else(|| format!("no other {} account with usable quota", provider.as_str()))
 }
 
@@ -126,7 +126,13 @@ fn tick(
             );
         }
         Decision::Switch(id) => {
-            let report = switch::switch(store, provider, &id)?;
+            let identity = views
+                .iter()
+                .find(|view| view.provider == provider && view.id == id)
+                .ok_or("selected account is missing from quota results")?
+                .identity
+                .as_str();
+            let report = switch::switch_checked(store, provider, &id, Some(identity))?;
             if let Some(saved) = &report.saved {
                 println!(
                     "{}: saved the current login as {} ({}) before switching",

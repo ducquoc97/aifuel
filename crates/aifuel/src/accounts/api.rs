@@ -4,7 +4,7 @@ use super::ops;
 use super::quota::{candidates, collect_views, invalidate, pick_best};
 use super::spec::Provider;
 use super::store::Store;
-use super::switch::switch as switch_default;
+use super::switch::switch_checked;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -49,17 +49,17 @@ pub async fn list(force: bool) -> Result<Value, String> {
 
 pub async fn switch(body: SwitchBody) -> Result<Value, String> {
     let store = Store::from_environment()?;
-    let id = match (body.id, body.best) {
-        (Some(id), false) => id,
+    let (id, identity) = match (body.id, body.best) {
+        (Some(id), false) => (id, None),
         (None, true) => {
             let views = collect_views(&store, Some(body.provider), false).await?;
             pick_best(&candidates(&views, body.provider, false))
-                .map(|best| best.id.clone())
+                .map(|best| (best.id.clone(), Some(best.identity.clone())))
                 .ok_or("no other account has usable quota")?
         }
         _ => return Err("pass either an account id or best:true".to_owned()),
     };
-    let report = switch_default(&store, body.provider, &id)?;
+    let report = switch_checked(&store, body.provider, &id, identity.as_deref())?;
     invalidate();
     let spec = body.provider.spec();
     Ok(json!({

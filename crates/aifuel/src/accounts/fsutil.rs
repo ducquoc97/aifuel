@@ -39,22 +39,27 @@ pub(super) fn write_private(path: &Path, bytes: &[u8]) -> Result<(), String> {
         .file_name()
         .ok_or_else(|| format!("{} has no file name", path.display()))?
         .to_string_lossy();
-    let temp = parent.join(format!(".{name}.aifuel-{}.tmp", std::process::id()));
-    let write = || -> std::io::Result<()> {
+    static TEMP_SEQUENCE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+    let temp = parent.join(format!(".{name}.aifuel-{}-{}.tmp", std::process::id(), TEMP_SEQUENCE.fetch_add(1, std::sync::atomic::Ordering::Relaxed)));
+    let mut created = false;
+    let mut write = || -> std::io::Result<()> {
         let mut options = fs::OpenOptions::new();
-        options.write(true).create(true).truncate(true);
+        options.write(true).create_new(true);
         #[cfg(unix)]
         {
             use std::os::unix::fs::OpenOptionsExt;
             options.mode(0o600);
         }
         let mut file = options.open(&temp)?;
+        created = true;
         file.write_all(bytes)?;
         file.sync_all()?;
         fs::rename(&temp, path)
     };
     write().map_err(|error| {
-        let _ = fs::remove_file(&temp);
+        if created {
+            let _ = fs::remove_file(&temp);
+        }
         format!("could not write {}: {error}", path.display())
     })
 }

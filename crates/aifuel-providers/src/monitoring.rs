@@ -135,6 +135,16 @@ impl ProviderMonitoring {
         crate::claude::collect_at(self, credentials).await
     }
 
+    /// Collect Claude usage from a captured credential and optional local usage cache.
+    pub async fn collect_claude_snapshot(
+        &self,
+        credentials: &serde_json::Value,
+        identity: Option<&serde_json::Value>,
+    ) -> aifuel_core::ProviderUsage {
+        let fallback = identity.and_then(crate::claude::snapshot_from_config);
+        crate::claude::collect_snapshot(self, credentials, fallback).await
+    }
+
     /// The `oauthAccount` record Claude Code would store for the login in
     /// the credential file at `credentials`, fetched from the OAuth profile.
     pub async fn claude_oauth_account(

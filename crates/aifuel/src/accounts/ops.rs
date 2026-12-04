@@ -15,6 +15,9 @@ pub fn snapshot_default(
 ) -> Result<(Account, AddOutcome), String> {
     let _lock = store.lock()?;
     let spec = provider.spec();
+    if provider == Provider::Claude {
+        super::spec::recover_claude_write(&spec.default_layout(store.home()))?;
+    }
     let login = spec
         .read_login(&spec.default_layout(store.home()))
         .map_err(|error| format!("{error}; sign in with the {} CLI first", spec.name))?;
@@ -56,16 +59,23 @@ pub fn ensure_active_saved(store: &Store, only: Option<Provider>) -> AutoSave {
 }
 
 fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>, String> {
-    match store.active_state(provider)? {
-        Active::SignedOut => return Ok(None),
-        Active::Saved(_) => return Ok(None),
-        _ => {}
+    let pending = provider == Provider::Claude
+        && super::spec::claude_write_pending(&provider.spec().default_layout(store.home()))?;
+    if !pending {
+        match store.active_state(provider)? {
+            Active::SignedOut => return Ok(None),
+            Active::Saved(_) => return Ok(None),
+            _ => {}
+        }
     }
     let Some(_lock) = store.lock_within(Duration::ZERO)? else {
         return Ok(None);
     };
     let spec = provider.spec();
     let layout = spec.default_layout(store.home());
+    if provider == Provider::Claude {
+        super::spec::recover_claude_write(&layout)?;
+    }
     let login = spec.read_login(&layout)?;
     if !has_active_credential(provider, &layout, &login) {
         return Ok(None);

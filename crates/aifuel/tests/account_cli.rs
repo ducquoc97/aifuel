@@ -137,12 +137,12 @@ fn a_failed_save_aborts_the_switch_and_leaves_the_login_untouched() {
     sign_in(home, "ua", "ann@example.com");
     let credentials = home.join(".claude/.credentials.json");
     let original = fs::read(&credentials).unwrap();
-    // A file where ann's profile directory must go makes the save fail.
-    fs::write(
-        support::ai_fuel_config_dir(home).join("accounts/claude/ann"),
-        "",
-    )
-    .unwrap();
+    // A directory in place of the dismissal file makes the save fail.
+    let dismissed = support::ai_fuel_config_dir(home).join("accounts/dismissed.json");
+    if dismissed.is_file() {
+        fs::remove_file(&dismissed).unwrap();
+    }
+    fs::create_dir(&dismissed).unwrap();
 
     let output = run(home, &["account", "switch", "bob"]);
     assert!(!output.status.success());
@@ -280,12 +280,7 @@ fn a_failed_autosave_warns_and_the_list_still_prints() {
     let directory = TestDirectory::new("account-autosave-fails");
     let home = directory.path();
     sign_in(home, "u1", "ann@example.com");
-    fs::create_dir_all(support::ai_fuel_config_dir(home).join("accounts/claude")).unwrap();
-    fs::write(
-        support::ai_fuel_config_dir(home).join("accounts/claude/ann"),
-        "",
-    )
-    .unwrap();
+    fs::create_dir_all(support::ai_fuel_config_dir(home).join("accounts/dismissed.json")).unwrap();
 
     let output = run(home, &["account", "current", "claude"]);
     assert!(output.status.success());
@@ -582,3 +577,53 @@ fn add_waits_for_a_legacy_lock_and_continues_after_release() {
     assert!(child.wait().unwrap().success());
     assert_eq!(profiles(home, "claude"), vec!["ann"]);
 }
+
+#[test]
+fn switch_refuses_interrupted_claude_write_and_preserves_credentials() {
+    let directory = TestDirectory::new("account-cli-switch-recover");
+    let home = directory.path();
+    sign_in(home, "ub", "bob@example.com");
+    aifuel(home, &["account", "add", "claude"]);
+    let identity = home.join(".claude.json");
+    let credentials = home.join(".claude/.credentials.json");
+    let new_identity = fs::read(&identity).unwrap();
+    let new_credentials = fs::read(&credentials).unwrap();
+    sign_in(home, "ua", "ann@example.com");
+    aifuel(home, &["account", "add", "claude"]);
+    let old_identity = fs::read(&identity).unwrap();
+    let old_credentials = fs::read(&credentials).unwrap();
+    let marker = credentials.with_extension("json.aifuel-pending");
+    let journal = serde_json::json!({"old_identity": old_identity, "old_credentials": old_credentials, "new_identity": new_identity, "new_credentials": new_credentials});
+    fs::write(&marker, serde_json::to_vec(&journal).unwrap()).unwrap();
+    fs::write(&identity, &new_identity).unwrap();
+    let output = run(home, &["account", "switch", "claude", "bob"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("cannot recover"));
+    assert_eq!(fs::read(&credentials).unwrap(), old_credentials);
+    assert!(marker.exists());
+}
+
+#[test]
+fn switch_refuses_profile_with_different_identity_and_preserves_default() {
+    let directory = TestDirectory::new("account-cli-switch-identity");
+    let home = directory.path();
+    sign_in(home, "ub", "bob@example.com");
+    aifuel(home, &["account", "add", "claude"]);
+    let profile_identity =
+        support::ai_fuel_config_dir(home).join("accounts/claude/bob/.claude.json");
+    fs::write(
+        profile_identity,
+        r#"{"oauthAccount":{"accountUuid":"uc","emailAddress":"carol@example.com"}}"#,
+    )
+    .unwrap();
+    sign_in(home, "ua", "ann@example.com");
+    let credentials = home.join(".claude/.credentials.json");
+    let previous = fs::read(&credentials).unwrap();
+    let output = run(home, &["account", "switch", "claude", "bob"]);
+    assert!(!output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("profile does not match"));
+    assert_eq!(fs::read(credentials).unwrap(), previous);
+}
+
+#[path = "account_cli/repair.rs"]
+mod repair;
