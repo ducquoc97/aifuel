@@ -316,9 +316,8 @@ pub fn claude_login(
 /// Patch only `oauthAccount`: Claude rewrites the rest of `.claude.json`
 /// constantly, so everything else is carried over untouched.
 fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
-    write_private(&layout.credentials, &login.credentials)?;
     if login.oauth_account.is_none() && !layout.identity.exists() {
-        return Ok(());
+        return write_private(&layout.credentials, &login.credentials);
     }
     let mut config = if layout.identity.exists() {
         read_json(&layout.identity)?
@@ -335,6 +334,7 @@ fn write_claude_login(layout: &Layout, login: &Login) -> Result<(), String> {
         object.remove("oauthAccount");
     }
     let bytes = serde_json::to_vec_pretty(&config).map_err(|error| error.to_string())?;
+    write_private(&layout.credentials, &login.credentials)?;
     write_private(&layout.identity, &bytes)
 }
 

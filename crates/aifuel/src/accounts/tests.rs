@@ -609,6 +609,41 @@ fn switch_to_claude_profile_without_metadata_drops_stale_metadata_only() {
 }
 
 #[test]
+fn switch_preserves_claude_credentials_if_metadata_is_invalid() {
+    let store = scratch();
+    let home = store.home();
+    fs::create_dir_all(home.join(".claude")).unwrap();
+    let credentials = home.join(".claude/.credentials.json");
+    fs::write(
+        &credentials,
+        json!({"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}).to_string(),
+    )
+    .unwrap();
+    let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
+    let ann = json!({"claudeAiOauth":{"accountUuid":"ann","accessToken":"fake-ann"}}).to_string();
+    fs::write(&credentials, &ann).unwrap();
+    let metadata = home.join(".claude.json");
+    fs::write(&metadata, "{ malformed").unwrap();
+    assert!(switch(&store, Provider::Claude, &bob.id).is_err());
+    assert_eq!(fs::read_to_string(&credentials).unwrap(), ann);
+    assert_eq!(fs::read_to_string(metadata).unwrap(), "{ malformed");
+}
+
+#[test]
+fn autosave_preserves_unregistered_profile_on_disk() {
+    let store = scratch();
+    write_claude_login(&store, "ann", "ann@example.com", "new-fake-token");
+    let orphan = store.profile_dir(Provider::Claude, "ann");
+    fs::create_dir_all(&orphan).unwrap();
+    let path = orphan.join(".credentials.json");
+    fs::write(&path, "orphan-fake-token").unwrap();
+    let result = super::ops::ensure_active_saved(&store, Some(Provider::Claude));
+    assert!(result.saved.is_empty());
+    assert!(!result.warnings.is_empty());
+    assert_eq!(fs::read_to_string(path).unwrap(), "orphan-fake-token");
+}
+
+#[test]
 fn switch_from_copilot_signed_out_settings_preserves_them() {
     let store = scratch();
     write_copilot_config(&store, "alice");

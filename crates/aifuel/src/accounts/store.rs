@@ -355,6 +355,22 @@ impl Store {
                         provider.as_str()
                     ));
                 }
+                let profile = self.profile_dir(provider, &id);
+                match profile.try_exists() {
+                    Ok(true) => {
+                        return Err(format!(
+                            "account profile {} already exists but is not registered",
+                            profile.display()
+                        ));
+                    }
+                    Err(error) => {
+                        return Err(format!(
+                            "cannot check account profile {}: {error}",
+                            profile.display()
+                        ));
+                    }
+                    Ok(false) => {}
+                }
                 let account = Account {
                     provider,
                     id,
