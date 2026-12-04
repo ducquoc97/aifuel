@@ -20,11 +20,13 @@ chrono.workspace = true
 fs4 = "1.1"
 getrandom = "0.4"
 hmac = "0.13"
+nix = { version = "0.29", features = ["socket"] }
 rust-embed.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 sha2.workspace = true
 tiny_http.workspace = true
+tungstenite = { version = "0.28", default-features = false, features = ["handshake"] }
 tokio.workspace = true
 
 [dev-dependencies]
@@ -37,3 +39,7 @@ path = "tests/account/cli.rs"
 [[test]]
 name = "account_rotation"
 path = "tests/account/rotation.rs"
+
+[[test]]
+name = "account_codex_daemon"
+path = "tests/account/codex_daemon.rs"

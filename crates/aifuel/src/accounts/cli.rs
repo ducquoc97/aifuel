@@ -6,7 +6,7 @@ use super::store::{Active, AddOutcome, Store};
 use super::{auto, ops, run, switch};
 use aifuel_core::QuotaWindow;
 
-const COMMANDS: [&str; 10] = [
+const COMMANDS: [&str; 11] = [
     "list",
     "current",
     "add",
@@ -16,6 +16,7 @@ const COMMANDS: [&str; 10] = [
     "remove",
     "run",
     "auto",
+    "codex-daemon",
     "repair-claude",
 ];
 
@@ -56,6 +57,8 @@ pub fn run(args: &[String]) -> Result<u8, String> {
         "remove" => remove(rest),
         "run" => run::command(rest),
         "auto" => auto::command(rest),
+        #[cfg(target_os = "linux")]
+        "codex-daemon" => super::codex_daemon::command(rest),
         "repair-claude" => repair_claude(rest),
         unknown => {
             let hint = super::resolve::closest(unknown, COMMANDS)
@@ -91,9 +94,16 @@ The ID is derived from the email (will.nguyen@x.com -> will-nguyen);
 change it any time with rename.
 switch makes an account the default login. For Claude, stop Claude and all
 other processes that can modify its login, then pass --offline-confirmed.
-Keep them stopped until the switch finishes. Codex and Copilot need a restart.
+Keep them stopped until the switch finishes. Unmanaged Codex and Copilot
+sessions need a restart.
 run keeps the default login untouched. Automatic account rotation is disabled
 for Claude to avoid overwriting credentials while the session is running.
+On Linux, `aifuel account codex-daemon` supports managed Codex sessions.
+Set AIFUEL_CODEX_BIN to the native Codex 0.174 executable, run codex-daemon
+login for each account, start codex-daemon serve, then launch sessions with
+codex-daemon run. Saved conversations reconnect after a switch; an empty
+unsaved conversation may need to be reopened. Background terminals and MCP
+server state do not survive.
 
 Examples:
   aifuel account list                  show accounts and quota
@@ -509,7 +519,13 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
             report.target.label
         );
     }
-    print_resume_hint(provider);
+    if report.managed_pending {
+        println!("Managed Codex switch is pending; check `aifuel account codex-daemon status`.");
+    } else if report.managed_followed {
+        println!("Managed Codex server is ready for {id}; connected sessions can reconnect.");
+    } else {
+        print_resume_hint(provider);
+    }
     Ok(0)
 }
 
@@ -540,8 +556,22 @@ fn remove(args: &[String]) -> Result<u8, String> {
         "remove [PROVIDER] ID\nexample: aifuel account remove mxm",
     )?;
     let store = Store::from_environment()?;
-    let _lock = store.lock()?;
     let target = store.resolve(provider, &rest[0])?;
+    #[cfg(target_os = "linux")]
+    let _gate = if target.provider == Provider::Codex {
+        Some(super::codex_daemon::switch_lock(&store)?)
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    if target.provider == Provider::Codex {
+        super::codex_daemon::preflight_remove(&store, &target.id)?;
+    }
+    let _lock = store.lock()?;
+    let current = store.resolve(provider, &rest[0])?;
+    if current.provider != target.provider || current.identity != target.identity {
+        return Err("the selected account changed; select it again".to_owned());
+    }
     let account = store.remove(target.provider, &target.id)?;
     println!(
         "Removed {} account {} ({}).",
@@ -549,6 +579,12 @@ fn remove(args: &[String]) -> Result<u8, String> {
         account.label,
         account.id
     );
+    #[cfg(target_os = "linux")]
+    if account.provider == Provider::Codex {
+        println!(
+            "Any dedicated Codex login remains on disk and can be reused if this account is added again."
+        );
+    }
     Ok(0)
 }
 
@@ -559,8 +595,23 @@ fn rename(args: &[String]) -> Result<u8, String> {
         "rename [PROVIDER] OLD NEW\nexample: aifuel account rename quoc work",
     )?;
     let store = Store::from_environment()?;
+    let resolved = store.resolve(provider, &rest[0])?;
+    #[cfg(target_os = "linux")]
+    let _gate = if resolved.provider == Provider::Codex {
+        Some(super::codex_daemon::switch_lock(&store)?)
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    if _gate.is_some() {
+        super::codex_daemon::preflight_rename(&store)?;
+    }
     let _lock = store.lock()?;
-    let account = store.rename(provider, &rest[0], &rest[1])?;
+    let current = store.resolve(provider, &rest[0])?;
+    if current.provider != resolved.provider || current.identity != resolved.identity {
+        return Err("the selected account changed; select it again".to_owned());
+    }
+    let account = store.rename(Some(resolved.provider), &rest[0], &rest[1])?;
     println!(
         "Renamed {} account {}: {} -> {}",
         account.provider.as_str(),

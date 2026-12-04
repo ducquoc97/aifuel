@@ -50,7 +50,7 @@ Permission requests are never auto-approved. A run that asks for one prints the 
 `aifuel account` manages several Claude Code, Codex, and GitHub Copilot logins, each with its own quota and reset time.
 
 - `account list|add|import|remove`. `import claude FILE` names a loose credential snapshot through the OAuth profile.
-- `account switch PROVIDER ID|--best` makes another account the default login. Before switching Claude, stop Claude Code and every other process that can modify its login. Keep them stopped until the switch finishes, and pass `--offline-confirmed`. This flag records your confirmation; AI Fuel cannot verify that other processes have stopped. Codex and Copilot need a restart, then `codex resume --last` continues the conversation.
+- `account switch PROVIDER ID|--best` makes another account the default login. Before switching Claude, stop Claude Code and every other process that can modify its login. Keep them stopped until the switch finishes, and pass `--offline-confirmed`. This flag records your confirmation; AI Fuel cannot verify that other processes have stopped. Managed Codex sessions can reconnect after a switch. Other Codex and Copilot sessions need a restart, then `codex resume --last` continues the Codex conversation.
 - `account run ID|--auto -- CMD...` runs one harness under a chosen account (`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, or `COPILOT_HOME`) without touching the default login. When that account runs out, Codex is restarted on the best other account with `resume <its own session>` and your options. Claude account runs do not switch accounts automatically. Several runs at once stay separate.
 - `account auto` switches the default Codex or Copilot login to the best account when the active one nears its limit. It does not automatically switch the default Claude login.
 
@@ -61,6 +61,10 @@ For a Claude switch by account ID, fetch `GET /api/accounts` and copy the chosen
 The `selection` identifies the account as observed by the running dashboard process. It becomes invalid if the account is replaced or the dashboard process restarts. If a switch is rejected because the selection is missing or stale, fetch the account list and select the account again.
 
 To select the best account instead, send `provider: "claude"`, `best: true`, and `offline_confirmed: true`. Omit `id` and `selection`. The server selects the best account using current quota data.
+
+On Linux, you can launch Codex through a managed app-server so a saved conversation reconnects after an account switch. Set `AIFUEL_CODEX_BIN` to the native Codex executable, then run `aifuel account codex-daemon login ID` for each account. Start the server with `aifuel account codex-daemon serve`, and open each managed session with `aifuel account codex-daemon run`. The dedicated logins require separate authentication. Existing Codex sessions do not attach to the managed server automatically. Background terminals and MCP server state do not survive an app-server restart. If you submit a prompt during a switch, Codex keeps it in the input. Press Enter again when the switch finishes.
+
+Removing a Codex account from AI Fuel leaves its dedicated Codex login and credentials on disk. Adding the same account again reuses that login. Removing the account does not sign it out.
 
 ## API-key and session credentials
 

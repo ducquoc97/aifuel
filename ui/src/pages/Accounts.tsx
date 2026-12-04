@@ -19,6 +19,8 @@ import { WindowRow, anchorPeriod } from "@/pages/Usage";
 interface SwitchResult {
   switched: boolean;
   label: string;
+  managed_followed: boolean;
+  managed_pending: boolean;
   live_reload: boolean;
   resume: string;
 }
@@ -108,6 +110,10 @@ export default function Accounts() {
     return mutate("/api/accounts/switch", body, (r: SwitchResult) =>
       a.provider === "claude"
         ? `Default Claude Code login is now ${r.label}. You can restart Claude Code.`
+        : r.managed_pending
+        ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. The managed Codex switch is still in progress.`
+        : r.managed_followed
+        ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Managed Codex sessions can reconnect.`
         : r.live_reload
         ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Running sessions pick it up on their next request.`
         : `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Restart running sessions and continue with: ${r.resume}`,
@@ -115,7 +121,10 @@ export default function Accounts() {
   };
 
   const remove = (a: AccountView) => {
-    if (!window.confirm(`Remove ${a.label} from aifuel? The login itself stays in its CLI.`)) return;
+    const retained = a.provider === "codex"
+      ? "Codex logins, including any managed login, remain on disk."
+      : "The login itself stays in its CLI.";
+    if (!window.confirm(`Remove ${a.label} from aifuel? ${retained}`)) return;
     mutate("/api/accounts/remove", { provider: a.provider, id: a.id }, () => `Removed ${a.label}.`);
   };
 
@@ -126,8 +135,8 @@ export default function Accounts() {
     <div className="flex flex-col gap-6 pb-10">
       <p className="m-0 max-w-[640px] text-[13px] leading-[1.45] text-ink-48">
         Switching rewrites the default login. Stop Claude Code and all other processes that write its login before switching Claude accounts.
-        Codex and Copilot need a restart (<code>codex resume --last</code>, <code>copilot --continue</code>).
-        To run another account side by side without touching the default,
+        Managed Codex sessions can reconnect after a switch. Other Codex and Copilot sessions need a restart
+        (<code>codex resume --last</code>, <code>copilot --continue</code>). To run another account side by side without touching the default,
         use <code>aifuel account run ID -- claude</code>.
       </p>
       {PROVIDERS.map((provider) => {

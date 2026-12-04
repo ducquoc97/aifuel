@@ -13,6 +13,12 @@ pub fn snapshot_default(
     provider: Provider,
     id: Option<&str>,
 ) -> Result<(Account, AddOutcome), String> {
+    #[cfg(target_os = "linux")]
+    let _gate = if provider == Provider::Codex {
+        Some(super::codex_daemon::switch_lock(store)?)
+    } else {
+        None
+    };
     let _lock = store.lock()?;
     let spec = provider.spec();
     if provider == Provider::Claude {
@@ -148,6 +154,12 @@ pub fn import_file(
             claude_login(credentials, Some(account), file)?
         }
     };
+    #[cfg(target_os = "linux")]
+    let _gate = if provider == Provider::Codex {
+        Some(super::codex_daemon::switch_lock(store)?)
+    } else {
+        None
+    };
     let _lock = store.lock()?;
     store.add_login(provider, &login, id)
 }
@@ -180,6 +192,12 @@ pub fn login_new(
         let login = spec
             .read_login(&spec.profile_layout(&pending))
             .map_err(|error| format!("{error}; the login did not complete"))?;
+        #[cfg(target_os = "linux")]
+        let _gate = if provider == Provider::Codex {
+            Some(super::codex_daemon::switch_lock(store)?)
+        } else {
+            None
+        };
         let _lock = store.lock()?;
         store.add_login(provider, &login, id)
     })();

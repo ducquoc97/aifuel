@@ -159,6 +159,8 @@ pub async fn switch(body: SwitchBody) -> Result<Value, String> {
         "switched": !report.already_active,
         "label": report.target.label,
         "saved_previous": report.saved.as_ref().map(|account| account.id.clone()),
+        "managed_followed": report.managed_followed,
+        "managed_pending": report.managed_pending,
         "live_reload": spec.live_reload && body.provider != Provider::Claude,
         "resume": format!("{} {}", body.provider.as_str(), (spec.resume_args)(None).join(" ")),
     }))
@@ -166,6 +168,16 @@ pub async fn switch(body: SwitchBody) -> Result<Value, String> {
 
 pub fn remove(body: RemoveBody) -> Result<Value, String> {
     let store = Store::from_environment()?;
+    #[cfg(target_os = "linux")]
+    let _gate = if body.provider == Provider::Codex {
+        Some(super::codex_daemon::switch_lock(&store)?)
+    } else {
+        None
+    };
+    #[cfg(target_os = "linux")]
+    if body.provider == Provider::Codex {
+        super::codex_daemon::preflight_remove(&store, &body.id)?;
+    }
     let _lock = store.lock()?;
     let account = store.remove(body.provider, &body.id)?;
     invalidate();
