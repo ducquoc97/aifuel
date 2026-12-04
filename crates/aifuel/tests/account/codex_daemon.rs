@@ -10,6 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 #[allow(dead_code)]
+#[path = "../support/mod.rs"]
 mod support;
 use support::TestDirectory;
 

@@ -3,9 +3,8 @@
 //! runs out of quota.
 //!
 //! The harness gets its own scratch login directory (CLAUDE_CONFIG_DIR /
-//! CODEX_HOME) seeded from the account's profile. Claude re-reads its
-//! credentials on every request, so a quota swap is a file write. Codex does
-//! not, so the wrapper stops it and relaunches it on the next account with
+//! CODEX_HOME) seeded from the account's profile. Claude remains on its
+//! selected account. Codex may stop and relaunch on the next account with
 //! the harness's own resume command. Conversation stores are symlinked to the
 //! default login's, so they stay visible whichever account runs them.
 
@@ -172,11 +171,17 @@ pub(super) async fn choose(
 // The caller holds the account lock while this validates the default login.
 fn ensure_not_default(store: &Store, account: &Account) -> Result<(), String> {
     if is_default(store, account)? {
+        let next = if account.provider == Provider::Claude {
+            "Run the plain command, or stop Claude and all other credential writers, then run `aifuel account switch claude <other> --offline-confirmed`. Keep them stopped until the switch finishes.".to_owned()
+        } else {
+            format!(
+                "Run the plain command, or `aifuel account switch {} <other>` first.",
+                account.provider.as_str()
+            )
+        };
         return Err(format!(
-            "{} is the default {} login: a second session would race it on the rotating refresh token. \
-             Run the plain command, or `aifuel account switch {} <other>` first.",
+            "{} is the default {} login: a second session would race it on the rotating refresh token. {next}",
             account.label,
-            account.provider.as_str(),
             account.provider.as_str()
         ));
     }
@@ -387,6 +392,9 @@ impl<'a> Session<'a> {
     /// Move the scratch login to the best other account, if one is better.
     async fn swap_to_best(&mut self) -> Result<bool, String> {
         let provider = self.current.provider;
+        if provider == Provider::Claude {
+            return Ok(false);
+        }
         let views = collect_views(self.store, Some(provider), false).await?;
         let mut others = candidates(&views, provider, false);
         others.retain(|candidate| candidate.id != self.current.id);
@@ -476,10 +484,17 @@ impl<'a> Session<'a> {
                 }
             };
             if !swapped {
-                eprintln!(
-                    "aifuel: {} is out of quota and no other account has any",
-                    self.current.label
-                );
+                if self.current.provider == Provider::Claude {
+                    eprintln!(
+                        "aifuel: {} is out of quota; automatic Claude rotation is disabled",
+                        self.current.label
+                    );
+                } else {
+                    eprintln!(
+                        "aifuel: {} is out of quota and no other account has any",
+                        self.current.label
+                    );
+                }
                 return Ok(code);
             }
             args = options.clone();
@@ -490,7 +505,7 @@ impl<'a> Session<'a> {
     }
 
     /// Wait for the child while polling the account's quota once per
-    /// interval. Claude is switched in place; Codex is stopped when exhausted.
+    /// interval. Claude stays on its current account; Codex is stopped when exhausted.
     /// Meanwhile note which conversation the child is writing, so a relaunch
     /// resumes this session and not another one sharing the store.
     async fn watch(
@@ -532,6 +547,9 @@ impl<'a> Session<'a> {
                         Ok(()) => {},
                         Err(error) if error == super::quota::QUOTA_BUSY || error == SESSION_IS_DEFAULT => continue,
                         Err(error) => return Err(error),
+                    }
+                    if self.current.provider == Provider::Claude {
+                        continue;
                     }
                     cooldown = cooldown.saturating_sub(1);
                     let Some(left) = self.headroom().await else { continue };

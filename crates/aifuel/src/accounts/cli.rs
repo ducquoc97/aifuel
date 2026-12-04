@@ -76,7 +76,7 @@ Usage: aifuel account list [--json]
        aifuel account current [claude|codex|copilot]
        aifuel account add [claude|codex|copilot] [--id ID] [--login]
        aifuel account import [claude|codex|copilot] FILE [--id ID]
-       aifuel account switch [claude|codex|copilot] ID|--best
+       aifuel account switch [claude|codex|copilot] ID|--best [--offline-confirmed]
        aifuel account rename [claude|codex|copilot] OLD NEW
        aifuel account remove [claude|codex|copilot] ID
        aifuel account run ID|--auto [--provider claude|codex|copilot] -- COMMAND [ARGS...]
@@ -92,24 +92,25 @@ accepts aliases (anthropic, claude-code, openai) in any letter case.
 add snapshots the current default login; --login signs a new one in instead.
 The ID is derived from the email (will.nguyen@x.com -> will-nguyen);
 change it any time with rename.
-switch makes an account the default login. Claude Code picks the new login
-up on its next request; Codex and Copilot need a restart (codex resume --last,
-copilot --continue).
-run keeps the default login untouched and, when the session hits its quota,
-moves to the best other account and resumes the same conversation.
+switch makes an account the default login. For Claude, stop Claude and all
+other processes that can modify its login, then pass --offline-confirmed.
+Keep them stopped until the switch finishes. Unmanaged Codex and Copilot
+sessions need a restart.
+run keeps the default login untouched. Automatic account rotation is disabled
+for Claude to avoid overwriting credentials while the session is running.
 On Linux, `aifuel account codex-daemon` supports managed Codex sessions.
-Set AIFUEL_CODEX_BIN to the native
-Codex 0.174 executable, run codex-daemon login for each account, start
-codex-daemon serve, then launch sessions with codex-daemon run. Saved
-conversations reconnect after a switch; an empty unsaved conversation may
-need to be reopened. Background terminals and MCP server state do not survive.
+Set AIFUEL_CODEX_BIN to the native Codex 0.174 executable, run codex-daemon
+login for each account, start codex-daemon serve, then launch sessions with
+codex-daemon run. Saved conversations reconnect after a switch; an empty
+unsaved conversation may need to be reopened. Background terminals and MCP
+server state do not survive.
 
 Examples:
   aifuel account list                  show accounts and quota
   aifuel account current               which account is active
   aifuel account add claude            register the current Claude login
   aifuel account rename quoc work      rename account quoc to work
-  aifuel account switch work           make it the default login
+  aifuel account switch work --offline-confirmed  make a stopped Claude login default
   aifuel account run work -- claude    run Claude on it without switching
 Aliases: ls = list, rm = remove, use = switch, mv = rename.";
 
@@ -429,7 +430,15 @@ fn report_added(label: &str, id: &str, provider: Provider, outcome: &AddOutcome)
     println!("{verb} {name} account {label}");
     println!("  id:           {id}");
     println!("  rename it:    aifuel account rename {name} {id} NEW_ID");
-    println!("  make default: aifuel account switch {name} {id}");
+    let confirmation = if provider == Provider::Claude {
+        println!(
+            "  stop Claude and every other credential writer before switching; keep them stopped until it finishes"
+        );
+        " --offline-confirmed"
+    } else {
+        ""
+    };
+    println!("  make default: aifuel account switch {name} {id}{confirmation}");
 }
 
 /// Split `[PROVIDER] WORD...` where the provider may be left off.
@@ -458,8 +467,14 @@ fn sole_provider(store: &Store) -> Result<Provider, String> {
 }
 
 fn switch_command(args: &[String]) -> Result<u8, String> {
+    let offline_confirmed = args.iter().any(|arg| arg == "--offline-confirmed");
+    let filtered: Vec<String> = args
+        .iter()
+        .filter(|arg| *arg != "--offline-confirmed")
+        .cloned()
+        .collect();
     let (provider, rest) = split_provider(
-        args,
+        &filtered,
         1,
         "switch [PROVIDER] ID|--best\nexample: aifuel account switch mxm",
     )?;
@@ -470,6 +485,7 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
                 Some(provider) => provider,
                 None => sole_provider(&store)?,
             };
+            switch::require_offline_confirmation(provider, offline_confirmed)?;
             let (id, identity) = auto::best_other(&store, provider)?;
             (provider, id, identity)
         }
@@ -481,7 +497,7 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
             (account.provider, account.id, account.identity)
         }
     };
-    let report = switch::switch_checked(&store, provider, &id, Some(&identity))?;
+    let report = switch::switch_checked(&store, provider, &id, Some(&identity), offline_confirmed)?;
     if let Some(saved) = &report.saved {
         println!(
             "Saved the current login as {} ({}) before switching",
@@ -516,7 +532,11 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
 pub(super) fn print_resume_hint(provider: Provider) {
     let spec = provider.spec();
     let resume = (spec.resume_args)(None).join(" ");
-    if spec.live_reload {
+    if provider == Provider::Claude {
+        println!(
+            "Start Claude again after the switch. To reopen the last conversation: claude {resume}"
+        );
+    } else if spec.live_reload {
         println!(
             "A running {name} session picks the new login up on its next request; to reopen the last conversation in a new one: {name} {resume}",
             name = provider.as_str()
@@ -548,6 +568,10 @@ fn remove(args: &[String]) -> Result<u8, String> {
         super::codex_daemon::preflight_remove(&store, &target.id)?;
     }
     let _lock = store.lock()?;
+    let current = store.resolve(provider, &rest[0])?;
+    if current.provider != target.provider || current.identity != target.identity {
+        return Err("the selected account changed; select it again".to_owned());
+    }
     let account = store.remove(target.provider, &target.id)?;
     println!(
         "Removed {} account {} ({}).",
@@ -571,8 +595,9 @@ fn rename(args: &[String]) -> Result<u8, String> {
         "rename [PROVIDER] OLD NEW\nexample: aifuel account rename quoc work",
     )?;
     let store = Store::from_environment()?;
+    let resolved = store.resolve(provider, &rest[0])?;
     #[cfg(target_os = "linux")]
-    let _gate = if provider.is_none_or(|provider| provider == Provider::Codex) {
+    let _gate = if resolved.provider == Provider::Codex {
         Some(super::codex_daemon::switch_lock(&store)?)
     } else {
         None
@@ -582,7 +607,11 @@ fn rename(args: &[String]) -> Result<u8, String> {
         super::codex_daemon::preflight_rename(&store)?;
     }
     let _lock = store.lock()?;
-    let account = store.rename(provider, &rest[0], &rest[1])?;
+    let current = store.resolve(provider, &rest[0])?;
+    if current.provider != resolved.provider || current.identity != resolved.identity {
+        return Err("the selected account changed; select it again".to_owned());
+    }
+    let account = store.rename(Some(resolved.provider), &rest[0], &rest[1])?;
     println!(
         "Renamed {} account {}: {} -> {}",
         account.provider.as_str(),

@@ -23,7 +23,27 @@ pub struct SwitchReport {
 /// harness may have refreshed (rotated) its tokens while it was the default;
 /// the profile must hold the latest grant or the account would be locked out.
 pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
-    switch_checked(store, provider, id, None)
+    switch_checked(store, provider, id, None, false)
+}
+
+/// Switch after the caller has stopped Claude and every other credential writer.
+/// The caller must keep them stopped until this function returns.
+pub fn switch_offline_confirmed(
+    store: &Store,
+    provider: Provider,
+    id: &str,
+) -> Result<SwitchReport, String> {
+    switch_checked(store, provider, id, None, true)
+}
+
+pub(super) fn require_offline_confirmation(
+    provider: Provider,
+    offline_confirmed: bool,
+) -> Result<(), String> {
+    if provider == Provider::Claude && !offline_confirmed {
+        return Err("stop Claude and all processes that can modify its login, then confirm with --offline-confirmed before switching; keep them stopped until the switch finishes".to_owned());
+    }
+    Ok(())
 }
 
 pub(super) fn switch_checked(
@@ -31,7 +51,9 @@ pub(super) fn switch_checked(
     provider: Provider,
     id: &str,
     expected_identity: Option<&str>,
+    offline_confirmed: bool,
 ) -> Result<SwitchReport, String> {
+    require_offline_confirmation(provider, offline_confirmed)?;
     #[cfg(target_os = "linux")]
     let _gate = if provider == Provider::Codex {
         Some(super::codex_daemon::switch_lock(store)?)

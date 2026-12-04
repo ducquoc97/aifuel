@@ -100,9 +100,17 @@ export default function Accounts() {
     }
   };
 
-  const switchTo = (a: AccountView) =>
-    mutate("/api/accounts/switch", { provider: a.provider, id: a.id }, (r: SwitchResult) =>
-      r.managed_pending
+  const switchTo = (a: AccountView) => {
+    if (a.provider === "claude" && !window.confirm(
+      `Stop Claude Code and all other processes that write its login before switching to ${a.label}. Keep them stopped until the switch finishes. Have you stopped them?`,
+    )) return;
+    const body = a.provider === "claude"
+      ? { provider: a.provider, id: a.id, selection: a.selection, offline_confirmed: true }
+      : { provider: a.provider, id: a.id, selection: a.selection };
+    return mutate("/api/accounts/switch", body, (r: SwitchResult) =>
+      a.provider === "claude"
+        ? `Default Claude Code login is now ${r.label}. You can restart Claude Code.`
+        : r.managed_pending
         ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. The managed Codex switch is still in progress.`
         : r.managed_followed
         ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Managed Codex sessions can reconnect.`
@@ -110,6 +118,7 @@ export default function Accounts() {
         ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Running sessions pick it up on their next request.`
         : `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Restart running sessions and continue with: ${r.resume}`,
     );
+  };
 
   const remove = (a: AccountView) => {
     const retained = a.provider === "codex"
@@ -125,7 +134,8 @@ export default function Accounts() {
   return (
     <div className="flex flex-col gap-6 pb-10">
       <p className="m-0 max-w-[640px] text-[13px] leading-[1.45] text-ink-48">
-        Switching rewrites the default login. Managed Codex sessions can reconnect after a switch. Other Codex and Copilot sessions need a restart
+        Switching rewrites the default login. Stop Claude Code and all other processes that write its login before switching Claude accounts.
+        Managed Codex sessions can reconnect after a switch. Other Codex and Copilot sessions need a restart
         (<code>codex resume --last</code>, <code>copilot --continue</code>). To run another account side by side without touching the default,
         use <code>aifuel account run ID -- claude</code>.
       </p>
