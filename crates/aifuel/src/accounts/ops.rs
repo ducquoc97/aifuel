@@ -56,16 +56,31 @@ pub fn ensure_active_saved(store: &Store, only: Option<Provider>) -> AutoSave {
 }
 
 fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>, String> {
-    if !matches!(store.active_state(provider)?, Active::Unsaved(_)) {
-        return Ok(None);
+    match store.active_state(provider)? {
+        Active::SignedOut => return Ok(None),
+        Active::Saved(_) if provider != Provider::Copilot => return Ok(None),
+        _ => {}
     }
     let Some(_lock) = store.lock_within(Duration::ZERO)? else {
         return Ok(None);
     };
     let spec = provider.spec();
     let layout = spec.default_layout(store.home());
-    let login = spec.read_login(&layout)?;
+    let mut login = spec.read_login(&layout)?;
+    if provider == Provider::Copilot {
+        if let Some(active) = active_copilot_login(&layout) {
+            login = active;
+        }
+    }
     if !has_active_credential(provider, &layout, &login) {
+        return Ok(None);
+    }
+    if store
+        .load()?
+        .accounts
+        .iter()
+        .any(|account| account.provider == provider && account.identity == login.identity)
+    {
         return Ok(None);
     }
     if store.is_dismissed(provider, &login.identity)? {
@@ -74,6 +89,34 @@ fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>,
     // add_login dedupes by identity, so a concurrent save is only refreshed.
     let (account, outcome) = store.add_login(provider, &login, None)?;
     Ok((outcome == AddOutcome::Added).then_some(account))
+}
+
+fn active_copilot_login(layout: &Layout) -> Option<super::spec::Login> {
+    let raw = std::fs::read_to_string(&layout.credentials).ok()?;
+    let config = aifuel_providers::parse_copilot_config(&raw).ok()?;
+    let tokens = config.get("copilotTokens")?.as_object()?;
+    let valid: Vec<_> = tokens
+        .iter()
+        .filter(|(key, value)| {
+            key.rsplit_once(':')
+                .is_some_and(|(host, name)| !host.trim().is_empty() && !name.trim().is_empty())
+                && value.as_str().is_some_and(|token| !token.trim().is_empty())
+        })
+        .map(|(key, _)| key.as_str())
+        .collect();
+    let key = match config.get("lastLoggedInUser") {
+        Some(user) if !user.is_null() => format!(
+            "{}:{}",
+            user.get("host")?.as_str()?,
+            user.get("login")?.as_str()?
+        ),
+        _ if valid.len() == 1 => valid[0].to_owned(),
+        _ => return None,
+    };
+    if !valid.contains(&key.as_str()) {
+        return None;
+    }
+    super::copilot::login_from_config(&config, &key, &layout.credentials).ok()
 }
 
 fn has_active_credential(provider: Provider, layout: &Layout, login: &super::spec::Login) -> bool {

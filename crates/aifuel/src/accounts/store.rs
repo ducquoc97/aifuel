@@ -9,6 +9,7 @@
 
 use super::fsutil::{create_private_dir, write_private};
 use super::spec::{Login, Provider};
+use fs4::{FileExt, TryLockError};
 use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -16,7 +17,6 @@ use std::time::{Duration, Instant};
 
 const SCHEMA_VERSION: u32 = 1;
 const LOCK_WAIT: Duration = Duration::from_secs(10);
-const LOCK_STALE: Duration = Duration::from_secs(120);
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Account {
@@ -87,11 +87,11 @@ pub struct Store {
 }
 
 /// Holds the accounts lock; released on drop.
-pub struct LockGuard(PathBuf);
+pub struct LockGuard(fs::File);
 
 impl Drop for LockGuard {
     fn drop(&mut self) {
-        let _ = fs::remove_file(&self.0);
+        let _ = FileExt::unlock(&self.0);
     }
 }
 
@@ -155,38 +155,25 @@ impl Store {
         let dir = self.config_dir.join("accounts");
         create_private_dir(&dir)?;
         let path = dir.join(".lock");
+        let mut options = fs::OpenOptions::new();
+        options.read(true).write(true).create(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let file = options
+            .open(&path)
+            .map_err(|error| format!("could not lock {}: {error}", path.display()))?;
         let started = Instant::now();
         loop {
-            match fs::OpenOptions::new()
-                .write(true)
-                .create_new(true)
-                .open(&path)
-            {
-                Ok(_) => return Ok(Some(LockGuard(path))),
-                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
-                    let stale = fs::metadata(&path)
-                        .and_then(|meta| meta.modified())
-                        .ok()
-                        .and_then(|time| time.elapsed().ok())
-                        .is_some_and(|age| age > LOCK_STALE);
-                    if stale {
-                        match fs::remove_file(&path) {
-                            Ok(()) => {}
-                            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-                            Err(error) => {
-                                return Err(format!(
-                                    "could not remove stale lock {}: {error}",
-                                    path.display()
-                                ));
-                            }
-                        }
-                    } else if started.elapsed() > wait {
-                        return Ok(None);
-                    } else {
-                        std::thread::sleep(Duration::from_millis(100));
-                    }
+            match FileExt::try_lock(&file) {
+                Ok(()) => return Ok(Some(LockGuard(file))),
+                Err(TryLockError::WouldBlock) if started.elapsed() >= wait => return Ok(None),
+                Err(TryLockError::WouldBlock) => std::thread::sleep(Duration::from_millis(100)),
+                Err(TryLockError::Error(error)) => {
+                    return Err(format!("could not lock {}: {error}", path.display()));
                 }
-                Err(error) => return Err(format!("could not lock {}: {error}", path.display())),
             }
         }
     }

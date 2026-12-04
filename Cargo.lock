@@ -13,6 +13,7 @@ dependencies = [
  "aifuel-runtime",
  "base64 0.22.1",
  "chrono",
+ "fs4",
  "rust-embed",
  "serde",
  "serde_json",

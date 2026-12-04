@@ -191,12 +191,14 @@ fn autosave_reports_storage_failure_but_skips_a_busy_lock() {
     sign_in(home, "u1", "ann@example.com");
     let accounts = support::ai_fuel_config_dir(home).join("accounts");
     fs::create_dir_all(&accounts).unwrap();
-    fs::write(accounts.join(".lock"), "held").unwrap();
+    let held = fs::File::create(accounts.join(".lock")).unwrap();
+    fs4::FileExt::try_lock(&held).unwrap();
 
     let busy = run(home, &["account", "current", "claude"]);
     assert!(busy.status.success());
     assert!(String::from_utf8_lossy(&busy.stderr).is_empty());
 
+    drop(held);
     fs::remove_file(accounts.join(".lock")).unwrap();
     fs::remove_dir(&accounts).unwrap();
     fs::write(&accounts, "not a directory").unwrap();
@@ -361,7 +363,8 @@ fn auto_retries_autosave_after_a_busy_lock() {
     sign_in(home, "u1", "ann@example.com");
     let lock = support::ai_fuel_config_dir(home).join("accounts/.lock");
     fs::create_dir_all(lock.parent().unwrap()).unwrap();
-    fs::write(&lock, "busy").unwrap();
+    let held = fs::File::create(&lock).unwrap();
+    fs4::FileExt::try_lock(&held).unwrap();
     let mut child = Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .env("HOME", home)
         .env("USERPROFILE", home)
@@ -383,7 +386,7 @@ fn auto_retries_autosave_after_a_busy_lock() {
         .spawn()
         .unwrap();
     std::thread::sleep(std::time::Duration::from_millis(300));
-    fs::remove_file(lock).unwrap();
+    drop(held);
     let index = support::ai_fuel_config_dir(home).join("accounts.json");
     for _ in 0..30 {
         if index.exists() {

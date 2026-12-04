@@ -18,6 +18,14 @@ pub fn read_login(layout: &Layout) -> Result<Login, String> {
         .map_err(|error| format!("{} is not valid JSON: {error}", path.display()))?;
     let key = copilot_active_token_key(&config)
         .ok_or_else(|| format!("{} has no signed-in Copilot user", path.display()))?;
+    login_from_config(&config, &key, path)
+}
+
+pub(super) fn login_from_config(
+    config: &Value,
+    key: &str,
+    path: &std::path::Path,
+) -> Result<Login, String> {
     let (host, login) = key
         .rsplit_once(':')
         .ok_or_else(|| format!("unrecognized Copilot token key in {}", path.display()))?;
@@ -29,13 +37,13 @@ pub fn read_login(layout: &Layout) -> Result<Login, String> {
             .and_then(Value::as_object)
             .into_iter()
             .flatten()
-            .filter(|(name, _)| *name == &key || name.starts_with(&format!("{key}:")))
+            .filter(|(name, _)| *name == key || name.starts_with(&format!("{key}:")))
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         snapshot[map] = Value::Object(owned);
     }
     Ok(Login {
-        identity: key.clone(),
+        identity: key.to_owned(),
         label: login.to_owned(),
         credentials: serde_json::to_vec_pretty(&snapshot).map_err(|error| error.to_string())?,
         oauth_account: None,
