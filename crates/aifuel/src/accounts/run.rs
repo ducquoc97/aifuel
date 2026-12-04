@@ -3,9 +3,8 @@
 //! runs out of quota.
 //!
 //! The harness gets its own scratch login directory (CLAUDE_CONFIG_DIR /
-//! CODEX_HOME) seeded from the account's profile. Claude re-reads its
-//! credentials on every request, so a quota swap is a file write. Codex does
-//! not, so the wrapper stops it and relaunches it on the next account with
+//! CODEX_HOME) seeded from the account's profile. Claude remains on its
+//! selected account. Codex may stop and relaunch on the next account with
 //! the harness's own resume command. Conversation stores are symlinked to the
 //! default login's, so they stay visible whichever account runs them.
 
@@ -542,6 +541,9 @@ impl<'a> Session<'a> {
                         Ok(()) => {},
                         Err(error) if error == super::quota::QUOTA_BUSY || error == SESSION_IS_DEFAULT => continue,
                         Err(error) => return Err(error),
+                    }
+                    if self.current.provider == Provider::Claude {
+                        continue;
                     }
                     cooldown = cooldown.saturating_sub(1);
                     let Some(left) = self.headroom().await else { continue };

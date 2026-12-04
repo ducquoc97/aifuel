@@ -3,6 +3,7 @@ use std::path::Path;
 use std::process::Command;
 
 #[allow(dead_code)]
+#[path = "../support/mod.rs"]
 mod support;
 
 use support::TestDirectory;
@@ -644,7 +645,7 @@ fn switch_refuses_profile_with_different_identity_and_preserves_default() {
     assert_eq!(fs::read(credentials).unwrap(), previous);
 }
 
-#[path = "account_cli/repair.rs"]
+#[path = "repair.rs"]
 mod repair;
 
 #[test]

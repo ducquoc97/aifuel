@@ -421,6 +421,9 @@ fn report_added(label: &str, id: &str, provider: Provider, outcome: &AddOutcome)
     println!("  id:           {id}");
     println!("  rename it:    aifuel account rename {name} {id} NEW_ID");
     let confirmation = if provider == Provider::Claude {
+        println!(
+            "  stop Claude and every other credential writer before switching; keep them stopped until it finishes"
+        );
         " --offline-confirmed"
     } else {
         ""
