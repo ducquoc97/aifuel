@@ -41,7 +41,11 @@ pub(super) fn login_from_config(
             .and_then(Value::as_object)
             .into_iter()
             .flatten()
-            .filter(|(name, _)| *name == key || name.starts_with(&format!("{key}:")))
+            .filter(|(name, _)| {
+                *name == key
+                    || (map == "authTokens"
+                        && name.rsplit_once(':').is_some_and(|(owner, _)| owner == key))
+            })
             .map(|(name, value)| (name.clone(), value.clone()))
             .collect();
         snapshot[map] = Value::Object(owned);

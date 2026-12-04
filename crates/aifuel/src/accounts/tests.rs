@@ -528,6 +528,67 @@ fn copilot_switch_changes_only_the_active_user_and_a_profile_holds_one_user() {
     assert_eq!(config["loggedInUsers"].as_array().unwrap().len(), 2);
 }
 
+#[test]
+fn copilot_profile_excludes_tokens_for_other_hosts_with_a_port() {
+    let store = scratch();
+    let dir = store.home().join(".copilot");
+    fs::create_dir_all(&dir).unwrap();
+    fs::write(
+        dir.join("config.json"),
+        json!({
+            "lastLoggedInUser": {"host": "https://enterprise.example", "login": "8443"},
+            "copilotTokens": {
+                "https://enterprise.example:8443": "active-fake-token",
+                "https://enterprise.example:8443:bob": "other-fake-token"
+            },
+            "authTokens": {
+                "https://enterprise.example:8443:github": {"token": "active-auth"},
+                "https://enterprise.example:8443:bob:github": {"token": "other-auth"}
+            }
+        })
+        .to_string(),
+    )
+    .unwrap();
+    snapshot_default(&store, Provider::Copilot, None).unwrap();
+    let profile = fs::read_to_string(
+        store
+            .profile_dir(Provider::Copilot, "8443")
+            .join("config.json"),
+    )
+    .unwrap();
+    assert!(profile.contains("active-fake-token"));
+    assert!(profile.contains("active-auth"));
+    assert!(!profile.contains("other-fake-token"));
+    assert!(!profile.contains("other-auth"));
+}
+
+#[test]
+fn switch_refuses_to_overwrite_unreadable_or_conflicting_credentials() {
+    let store = scratch();
+    write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
+    snapshot_default(&store, Provider::Claude, None).unwrap();
+    let path = store.home().join(".claude/.credentials.json");
+    let mismatched = br#"{"claudeAiOauth":{"accountUuid":"bob","accessToken":"fake-bob"}}"#;
+    fs::write(&path, mismatched).unwrap();
+    assert!(switch(&store, Provider::Claude, "ann").is_err());
+    assert_eq!(fs::read(&path).unwrap(), mismatched);
+
+    let codex = store.home().join(".codex/auth.json");
+    fs::create_dir_all(codex.parent().unwrap()).unwrap();
+    fs::write(
+        &codex,
+        codex_auth("id", "user@example.com", "workspace", "fake"),
+    )
+    .unwrap();
+    let (target, _) = snapshot_default(&store, Provider::Codex, None).unwrap();
+    let mixed = br#"{"auth_mode":"apikey","OPENAI_API_KEY":"fake-key","tokens":{"account_id":"workspace","access_token":"fake"}}"#;
+    fs::write(&codex, mixed).unwrap();
+    assert!(switch(&store, Provider::Codex, &target.id).is_err());
+    assert_eq!(fs::read(&codex).unwrap(), mixed);
+    fs::remove_file(&codex).unwrap();
+    assert!(switch(&store, Provider::Codex, &target.id).is_ok());
+}
+
 fn two_providers_sharing_an_id() -> Store {
     let store = scratch();
     write_claude_login(&store, "u1", "a@example.com", "a1");

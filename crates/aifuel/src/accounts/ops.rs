@@ -58,7 +58,7 @@ pub fn ensure_active_saved(store: &Store, only: Option<Provider>) -> AutoSave {
 fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>, String> {
     match store.active_state(provider)? {
         Active::SignedOut => return Ok(None),
-        Active::Saved(_) if provider != Provider::Copilot => return Ok(None),
+        Active::Saved(_) => return Ok(None),
         _ => {}
     }
     let Some(_lock) = store.lock_within(Duration::ZERO)? else {
