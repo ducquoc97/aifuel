@@ -86,8 +86,8 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         None => store.load()?.settings.auto_threshold_percent,
     };
     let runtime = runtime()?;
+    autosave(&store);
     loop {
-        autosave(&store);
         for candidate in PROVIDERS
             .into_iter()
             .filter(|p| provider.is_none_or(|only| only == *p))

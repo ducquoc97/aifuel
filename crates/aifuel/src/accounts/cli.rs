@@ -65,7 +65,8 @@ Usage: aifuel account list [--json]
 
 Manage several Claude Code, Codex CLI and GitHub Copilot logins.
 list shows every account with its quota and marks the active one;
-current shows only which account is active, instantly and offline.
+current shows only which account is active, offline; like list, it saves a
+default login that is not saved yet (AIFUEL_ACCOUNT_AUTOSAVE=0 turns that off).
 The provider is optional wherever the ID is unique across providers, and
 accepts aliases (anthropic, claude-code, openai) in any letter case.
 add snapshots the current default login; --login signs a new one in instead.
@@ -132,6 +133,9 @@ fn list(args: &[String]) -> Result<u8, String> {
 
 /// Save unsaved default logins, reporting on stderr; never fails the caller.
 pub(super) fn autosave(store: &Store) {
+    if !ops::autosave_enabled() {
+        return;
+    }
     let report = ops::ensure_active_saved(store);
     for account in &report.saved {
         eprintln!(

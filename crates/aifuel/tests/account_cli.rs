@@ -27,6 +27,7 @@ fn run(home: &Path, args: &[&str]) -> std::process::Output {
     Command::new(env!("CARGO_BIN_EXE_aifuel"))
         .env("HOME", home)
         .env("XDG_CONFIG_HOME", home.join(".config"))
+        .env_remove("AIFUEL_ACCOUNT_AUTOSAVE")
         .env_remove("CLAUDE_CONFIG_DIR")
         .env_remove("CODEX_HOME")
         .args(args)
@@ -243,4 +244,23 @@ fn a_failed_autosave_warns_and_the_list_still_prints() {
     assert!(output.status.success());
     assert!(String::from_utf8_lossy(&output.stderr).contains("could not save the current claude"));
     assert!(String::from_utf8_lossy(&output.stdout).contains("ann@example.com (not saved"));
+}
+
+#[test]
+fn the_active_account_cannot_be_removed_and_stays_saved() {
+    let directory = TestDirectory::new("account-autosave-remove-active");
+    let home = directory.path();
+    sign_in(home, "u1", "ann@example.com");
+    aifuel(home, &["account", "list"]);
+
+    let refused = run(home, &["account", "remove", "claude", "ann"]);
+    assert!(!refused.status.success());
+    assert!(String::from_utf8_lossy(&refused.stderr).contains("active"));
+    assert_eq!(profiles(home, "claude"), ["ann"]);
+
+    sign_in(home, "u2", "bob@example.com");
+    aifuel(home, &["account", "list"]);
+    aifuel(home, &["account", "remove", "claude", "ann"]);
+    aifuel(home, &["account", "list"]);
+    assert_eq!(profiles(home, "claude"), ["bob"]);
 }

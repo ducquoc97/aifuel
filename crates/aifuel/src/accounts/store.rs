@@ -128,6 +128,12 @@ impl Store {
 
     /// Serialize every mutation across CLI, auto-switcher and dashboard.
     pub fn lock(&self) -> Result<LockGuard, String> {
+        self.lock_for(LOCK_WAIT)
+    }
+
+    /// Like `lock`, but gives up after `wait`. Read paths use a zero wait so
+    /// they never stall behind another operation.
+    pub fn lock_for(&self, wait: Duration) -> Result<LockGuard, String> {
         let dir = self.config_dir.join("accounts");
         create_private_dir(&dir)?;
         let path = dir.join(".lock");
@@ -147,7 +153,7 @@ impl Store {
                         .is_some_and(|age| age > LOCK_STALE);
                     if stale {
                         let _ = fs::remove_file(&path);
-                    } else if started.elapsed() > LOCK_WAIT {
+                    } else if started.elapsed() > wait {
                         return Err(format!(
                             "another aifuel account operation holds {}; retry shortly",
                             path.display()
@@ -289,6 +295,12 @@ impl Store {
     /// symlinks, so the harness's real data is never touched.
     pub fn remove(&self, provider: Provider, id: &str) -> Result<Account, String> {
         let id = self.find(provider, id)?.id;
+        if matches!(self.active_state(provider)?, Active::Saved(active) if active.id == id) {
+            return Err(format!(
+                "{id} is the active {} login; switch to another account first, or sign out",
+                provider.as_str()
+            ));
+        }
         let mut index = self.load()?;
         let position = index
             .accounts

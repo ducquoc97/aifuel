@@ -5,6 +5,7 @@ use super::spec::{Layout, PROVIDERS, Provider, Shared, Spec, claude_login};
 use super::store::{Account, Active, AddOutcome, Store};
 use std::path::Path;
 use std::process::Command;
+use std::time::Duration;
 
 /// Register the provider's current default login.
 pub fn snapshot_default(
@@ -27,19 +28,17 @@ pub struct AutoSave {
     pub warnings: Vec<String>,
 }
 
-fn autosave_enabled() -> bool {
+/// Read once by each caller (CLI, dashboard) and never inside the save.
+pub fn autosave_enabled() -> bool {
     std::env::var("AIFUEL_ACCOUNT_AUTOSAVE").map_or(true, |value| value.trim() != "0")
 }
 
 /// Save each provider's default login as an account when it is signed in,
 /// has an identity and matches no saved account. Local files only: no
-/// network, no token refresh. Idempotent, and a no-op when opted out with
-/// `AIFUEL_ACCOUNT_AUTOSAVE=0`.
+/// network, no token refresh. Idempotent. A busy accounts lock skips the
+/// save quietly, so read paths never wait. Callers check `autosave_enabled`.
 pub fn ensure_active_saved(store: &Store) -> AutoSave {
     let mut report = AutoSave::default();
-    if !autosave_enabled() {
-        return report;
-    }
     for provider in PROVIDERS {
         match save_if_unsaved(store, provider) {
             Ok(Some(account)) => report.saved.push(account),
@@ -57,12 +56,11 @@ fn save_if_unsaved(store: &Store, provider: Provider) -> Result<Option<Account>,
     if !matches!(store.active_state(provider)?, Active::Unsaved(_)) {
         return Ok(None);
     }
-    let _lock = store.lock()?;
+    let Ok(_lock) = store.lock_for(Duration::ZERO) else {
+        return Ok(None);
+    };
     let spec = provider.spec();
     let login = spec.read_login(&spec.default_layout(store.home()))?;
-    if login.identity.is_empty() {
-        return Err("it has no identity".to_owned());
-    }
     // add_login dedupes by identity, so a concurrent save is only refreshed.
     let (account, outcome) = store.add_login(provider, &login, None)?;
     Ok((outcome == AddOutcome::Added).then_some(account))

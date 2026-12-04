@@ -30,7 +30,11 @@ pub struct AddBody {
 /// Every registered account with its quota. `force` skips the 60s cache.
 pub async fn list(force: bool) -> Result<Value, String> {
     let store = Store::from_environment()?;
-    let report = ops::ensure_active_saved(&store);
+    let report = if ops::autosave_enabled() {
+        ops::ensure_active_saved(&store)
+    } else {
+        ops::AutoSave::default()
+    };
     if !report.saved.is_empty() {
         invalidate();
     }
