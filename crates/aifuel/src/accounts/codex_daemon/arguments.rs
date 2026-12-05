@@ -5,6 +5,7 @@ pub(super) struct ResumeLast {
     pub(super) command_index: usize,
     pub(super) last_index: usize,
     pub(super) cwd: Option<PathBuf>,
+    prompt_index: Option<usize>,
 }
 
 pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
@@ -13,10 +14,17 @@ pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
     let mut last_index = None;
     let mut cwd = None;
     let mut index = 0;
+    let mut image_ends_at_last = false;
+    let mut positionals = Vec::new();
+    let mut separator_index = None;
 
     while index < args.len() {
         let arg = args[index].as_str();
         if arg == "--" {
+            separator_index = Some(index);
+            if command_index.is_some() {
+                positionals.extend(index + 1..args.len());
+            }
             break;
         }
         if command_index.is_none() && arg == "resume" {
@@ -32,6 +40,9 @@ pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
             while index < args.len() && !args[index].starts_with('-') {
                 index += 1;
             }
+            if command_index.is_some() && args.get(index).is_some_and(|arg| arg == "--last") {
+                image_ends_at_last = true;
+            }
         } else if value_option(arg, value_options) {
             index += 2;
         } else if arg == "--last" {
@@ -46,19 +57,38 @@ pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
         } else if !arg.starts_with('-') && command_index.is_none() {
             return None;
         } else {
+            if command_index.is_some() && !arg.starts_with('-') {
+                positionals.push(index);
+            }
             index += 1;
         }
     }
+    let last = last_index?;
+    let prompt_index = if image_ends_at_last {
+        if positionals.len() > 1 {
+            return None;
+        }
+        positionals.first().copied().filter(|&index| {
+            index > last && separator_index.is_none_or(|separator| index < separator)
+        })
+    } else {
+        None
+    };
     Some(ResumeLast {
         command_index: command_index?,
-        last_index: last_index?,
+        last_index: last,
         cwd,
+        prompt_index,
     })
 }
 
 impl ResumeLast {
     pub(super) fn replace_with_thread_id(&self, args: &mut Vec<String>, thread_id: String) {
+        let prompt = self.prompt_index.map(|index| args.remove(index));
         args.remove(self.last_index);
+        if let Some(prompt) = prompt {
+            args.insert(self.command_index + 1, prompt);
+        }
         args.insert(self.command_index + 1, thread_id);
     }
 }
@@ -99,6 +129,9 @@ fn cd_value(args: &[String], index: usize) -> Option<(PathBuf, usize)> {
         return Some((PathBuf::from(args.get(index + 1)?), 2));
     }
     if let Some(value) = arg.strip_prefix("--cd=") {
+        return Some((PathBuf::from(value), 1));
+    }
+    if let Some(value) = arg.strip_prefix("-C=") {
         return Some((PathBuf::from(value), 1));
     }
     if let Some(value) = arg.strip_prefix("-C").filter(|value| !value.is_empty()) {
@@ -217,6 +250,77 @@ mod tests {
         assert_eq!(
             actual,
             args(&["resume", "thread-id", "prompt", "--image", "first.png"])
+        );
+    }
+
+    #[test]
+    fn moves_prompt_before_variadic_images_when_last_terminated_them() {
+        for option in ["--image", "-i"] {
+            let mut actual = args(&[
+                "resume",
+                option,
+                "first.png",
+                "second.png",
+                "--last",
+                "continue here",
+                "--model",
+                "model",
+                "--",
+            ]);
+            let found = resume_last(&actual).unwrap();
+            found.replace_with_thread_id(&mut actual, "thread-id".to_owned());
+            assert_eq!(
+                actual,
+                args(&[
+                    "resume",
+                    "thread-id",
+                    "continue here",
+                    option,
+                    "first.png",
+                    "second.png",
+                    "--model",
+                    "model",
+                    "--"
+                ])
+            );
+        }
+        assert!(
+            resume_last(&args(&[
+                "resume",
+                "--image",
+                "first.png",
+                "--last",
+                "one",
+                "two"
+            ]))
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn preserves_separator_before_a_prompt_that_looks_like_an_option() {
+        let mut actual = args(&["resume", "--image", "first.png", "--last", "--", "-prompt"]);
+        let found = resume_last(&actual).unwrap();
+        found.replace_with_thread_id(&mut actual, "thread-id".to_owned());
+        assert_eq!(
+            actual,
+            args(&[
+                "resume",
+                "thread-id",
+                "--image",
+                "first.png",
+                "--",
+                "-prompt"
+            ])
+        );
+    }
+
+    #[test]
+    fn resolves_equals_form_of_short_working_directory_option() {
+        let found = resume_last(&args(&["-C=/tmp", "resume", "--last"])).unwrap();
+        assert_eq!(
+            resolve_resume_cwd(found.cwd, None).unwrap(),
+            std::fs::canonicalize("/tmp").unwrap()
         );
     }
 
