@@ -37,7 +37,7 @@ pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
             index += consumed;
         } else if arg == "-i" || arg == "--image" {
             index += 1;
-            while index < args.len() && !args[index].starts_with('-') {
+            while index < args.len() && (!args[index].starts_with('-') || args[index] == "-") {
                 index += 1;
             }
             if command_index.is_some() && args.get(index).is_some_and(|arg| arg == "--last") {
@@ -57,7 +57,7 @@ pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
         } else if !arg.starts_with('-') && command_index.is_none() {
             return None;
         } else {
-            if command_index.is_some() && !arg.starts_with('-') {
+            if command_index.is_some() && (!arg.starts_with('-') || arg == "-") {
                 positionals.push(index);
             }
             index += 1;
@@ -294,6 +294,14 @@ mod tests {
                 "two"
             ]))
             .is_none()
+        );
+
+        let mut standalone_dash = args(&["resume", "--image", "first.png", "--last", "-"]);
+        let found = resume_last(&standalone_dash).unwrap();
+        found.replace_with_thread_id(&mut standalone_dash, "thread-id".to_owned());
+        assert_eq!(
+            standalone_dash,
+            args(&["resume", "thread-id", "-", "--image", "first.png"])
         );
     }
 

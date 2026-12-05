@@ -19,6 +19,7 @@ pub(super) fn latest_thread(endpoint: &Path, cwd: &Path) -> Result<Option<String
             "currentAccountOnly": false,
             "cursor": null,
             "limit": 1,
+            "modelProviders": [],
             "sortKey": "updated_at",
             "sortDirection": "desc",
             "sourceKinds": ["cli", "vscode"],
