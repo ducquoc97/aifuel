@@ -1,0 +1,6 @@
+apps                                     stable             false
+apps_early_resource_discovery            under development  false
+apps_mcp_path_override                   removed            false
+catalog_apps_instructions                under development  false
+codex_apps_mcp_2026_07_28                under development  false
+enable_mcp_apps                          under development  false

@@ -1,0 +1,92 @@
+
+MBDPAL0109# cy --no-alt-screen
+WARNING: proceeding, even though we could not create PATH aliases: Refusing to create helper binaries under temporary dir "/tmp" (codex_home
+: AbsolutePathBuf("/tmp/cy-live-proof-submit-1862898/home/.codex"))
+
+  Folder access
+  /tmp/cy-live-proof-submit-1862898/other
+
+  Trust this folder? Codex can read, edit, and run files here, subject to your permission settings. Folder settings can run code
+  automatically, even without a model request. Continue only if you trust these files. Your trust decision will be saved.
+
+› 1. Trust and continue
+  2. Back to Agent Command Center
+
+  enter continue · esc back · ^c quit
+
+  >_ OpenAI Codex (v0.174.0)
+     /tmp/cy-live-proof-submit-1862898/other
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ? for shortcuts
+
+  >_ OpenAI Codex (v0.174.0)
+     /tmp/cy-live-proof-submit-1862898/other
+  permissions: YOLO mode
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  fixture default · /tmp/cy-live-proof-submit-1862898/other
+  ← for agents · ? for shortcuts                                                                                   ⚠ 1 warning · f2 to view
+
+  >_ OpenAI Codex (v0.174.0)
+     /tmp/cy-live-proof-submit-1862898/other
+  permissions: YOLO mode
+
+• Queued follow-up inputs
+  ↳ DECOY UNIQUE OTHER DIRECTORY
+    shift+← edit last queued message
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  fixture default · /tmp/cy-live-proof-submit-1862898/other
+  ← for agents · ? for shortcuts                                                                                   ⚠ 1 warning · f2 to view
+
+
+  >_ OpenAI Codex (v0.174.0)
+     /tmp/cy-live-proof-submit-1862898/other
+  permissions: YOLO mode
+
+  To get started, describe a task or try one of these commands:
+
+  /init - create an AGENTS.md file with instructions for Codex
+  /status - show current session configuration
+  /permissions - choose what Codex is allowed to do
+  /model - choose what model and reasoning effort to use
+  /review - review any changes and find issues
+
+
+› DECOY UNIQUE OTHER DIRECTORY
+
+
+• SYNTHETIC PROVIDER REPLY
+
+  Worked for 5s • 05:51
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+› Ask Codex to do anything
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  fixture low · /tmp/cy-live-proof-submit-1862898/other · DECOY UNIQUE OTHER DIRECTORY
+  ← for agents · ? for shortcuts                                                                                  ⚠ 2 warnings · f2 to view
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

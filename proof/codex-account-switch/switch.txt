@@ -1,0 +1,3 @@
+aifuel: managed Codex switch failed: ERROR Codex is generating a thread title; retry when it finishes
+Switched the default codex login: sub (sub@fake.invalid) -> dq22 (dq22@fake.invalid)
+Managed Codex switch is pending; check `aifuel account codex-daemon status`.
