@@ -451,6 +451,8 @@ fn codex_relaunch_keeps_the_users_options_and_drops_the_prompt() {
         "-c",
         "k=v",
         "--yolo",
+        "--env",
+        "dev",
         "-m",
         "gpt",
         "fix the bug",
@@ -461,7 +463,7 @@ fn codex_relaunch_keeps_the_users_options_and_drops_the_prompt() {
     let value_options = Provider::Codex.spec().value_options.unwrap();
     assert_eq!(
         leading_options(&args, value_options),
-        ["-c", "k=v", "--yolo", "-m", "gpt"]
+        ["-c", "k=v", "--yolo", "--env", "dev", "-m", "gpt"]
     );
 }
 

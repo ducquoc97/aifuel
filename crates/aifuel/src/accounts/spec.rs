@@ -118,12 +118,13 @@ static CODEX: Spec = Spec {
     login_command: &["codex", "login"],
     live_reload: false,
     resume_args: |id| vec!["resume".to_owned(), id.unwrap_or("--last").to_owned()],
-    // From `codex --help` (0.172).
+    // From `codex --help` (0.174).
     value_options: Some(&[
         "-c",
         "--config",
         "--enable",
         "--disable",
+        "--env",
         "--remote",
         "--remote-auth-token-env",
         "-i",

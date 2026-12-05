@@ -22,6 +22,11 @@ pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
         if let Some((value, consumed)) = cd_value(args, index) {
             cwd = Some(value);
             index += consumed;
+        } else if arg == "-i" || arg == "--image" {
+            index += 1;
+            while index < args.len() && !args[index].starts_with('-') {
+                index += 1;
+            }
         } else if value_option(arg, value_options) {
             index += 2;
         } else {
@@ -174,6 +179,28 @@ mod tests {
     #[test]
     fn does_not_treat_an_option_value_as_the_resume_subcommand() {
         assert!(resume_last(&args(&["--model", "resume", "--last"])).is_none());
+        assert!(resume_last(&args(&["--cloud", "--env", "resume", "--last"])).is_none());
+    }
+
+    #[test]
+    fn finds_resume_after_variadic_image_values() {
+        let args = args(&[
+            "--image",
+            "first.png",
+            "second.png",
+            "--no-alt-screen",
+            "resume",
+            "--last",
+        ]);
+
+        let found = resume_last(&args).unwrap();
+
+        assert_eq!(found.argument_index, 5);
+    }
+
+    #[test]
+    fn does_not_treat_a_resume_token_consumed_as_an_image_as_a_subcommand() {
+        assert!(resume_last(&args(&["--image", "first.png", "resume", "--last"])).is_none());
     }
 
     #[test]
