@@ -2,22 +2,27 @@ use super::Provider;
 use std::path::{Path, PathBuf};
 
 pub(super) struct ResumeLast {
-    pub(super) argument_index: usize,
+    pub(super) command_index: usize,
+    pub(super) last_index: usize,
     pub(super) cwd: Option<PathBuf>,
 }
 
 pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
     let value_options = Provider::Codex.spec().value_options.unwrap_or_default();
+    let mut command_index = None;
+    let mut last_index = None;
     let mut cwd = None;
     let mut index = 0;
 
     while index < args.len() {
         let arg = args[index].as_str();
-        if arg == "resume" {
-            return resume_selection(args, index + 1, cwd, value_options);
+        if arg == "--" {
+            break;
         }
-        if !arg.starts_with('-') || arg == "--" {
-            return None;
+        if command_index.is_none() && arg == "resume" {
+            command_index = Some(index);
+            index += 1;
+            continue;
         }
         if let Some((value, consumed)) = cd_value(args, index) {
             cwd = Some(value);
@@ -29,11 +34,33 @@ pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
             }
         } else if value_option(arg, value_options) {
             index += 2;
+        } else if arg == "--last" {
+            if command_index.is_none() || last_index.replace(index).is_some() {
+                return None;
+            }
+            index += 1;
+        } else if matches!(arg, "--all" | "--include-non-interactive") {
+            // These selectors have native Codex scopes that differ from the
+            // default cwd and source filters used by the cross-account lookup.
+            return None;
+        } else if !arg.starts_with('-') && command_index.is_none() {
+            return None;
         } else {
             index += 1;
         }
     }
-    None
+    Some(ResumeLast {
+        command_index: command_index?,
+        last_index: last_index?,
+        cwd,
+    })
+}
+
+impl ResumeLast {
+    pub(super) fn replace_with_thread_id(&self, args: &mut Vec<String>, thread_id: String) {
+        args.remove(self.last_index);
+        args.insert(self.command_index + 1, thread_id);
+    }
 }
 
 pub(super) fn resolve_resume_cwd(
@@ -64,50 +91,6 @@ pub(super) fn resolve_resume_cwd(
     } else {
         Ok(canonical)
     }
-}
-
-fn resume_selection(
-    args: &[String],
-    mut index: usize,
-    mut cwd: Option<PathBuf>,
-    value_options: &[&str],
-) -> Option<ResumeLast> {
-    while index < args.len() {
-        let arg = args[index].as_str();
-        if arg == "--last" {
-            let mut after_selection = index + 1;
-            while after_selection < args.len() {
-                let next = args[after_selection].as_str();
-                if next == "--" {
-                    break;
-                }
-                if let Some((value, consumed)) = cd_value(args, after_selection) {
-                    cwd = Some(value);
-                    after_selection += consumed;
-                } else if value_option(next, value_options) {
-                    after_selection += 2;
-                } else {
-                    after_selection += 1;
-                }
-            }
-            return Some(ResumeLast {
-                argument_index: index,
-                cwd,
-            });
-        }
-        if !arg.starts_with('-') || arg == "--" {
-            return None;
-        }
-        if let Some((value, consumed)) = cd_value(args, index) {
-            cwd = Some(value);
-            index += consumed;
-        } else if value_option(arg, value_options) {
-            index += 2;
-        } else {
-            index += 1;
-        }
-    }
-    None
 }
 
 fn cd_value(args: &[String], index: usize) -> Option<(PathBuf, usize)> {
@@ -150,7 +133,8 @@ mod tests {
 
         let found = resume_last(&args).unwrap();
 
-        assert_eq!(found.argument_index, 6);
+        assert_eq!(found.command_index, 3);
+        assert_eq!(found.last_index, 6);
         assert_eq!(found.cwd, Some(PathBuf::from("../previous")));
     }
 
@@ -166,7 +150,8 @@ mod tests {
 
         let found = resume_last(&args).unwrap();
 
-        assert_eq!(found.argument_index, 1);
+        assert_eq!(found.command_index, 0);
+        assert_eq!(found.last_index, 1);
         assert_eq!(found.cwd, Some(PathBuf::from("../previous")));
     }
 
@@ -195,12 +180,44 @@ mod tests {
 
         let found = resume_last(&args).unwrap();
 
-        assert_eq!(found.argument_index, 5);
+        assert_eq!(found.command_index, 4);
+        assert_eq!(found.last_index, 5);
     }
 
     #[test]
     fn does_not_treat_a_resume_token_consumed_as_an_image_as_a_subcommand() {
         assert!(resume_last(&args(&["--image", "first.png", "resume", "--last"])).is_none());
+    }
+
+    #[test]
+    fn finds_last_after_variadic_images_following_resume() {
+        let args = args(&["resume", "--image", "first.png", "second.png", "--last"]);
+
+        let found = resume_last(&args).unwrap();
+
+        assert_eq!(found.command_index, 0);
+        assert_eq!(found.last_index, 4);
+    }
+
+    #[test]
+    fn preserves_native_resume_scope_selectors() {
+        assert!(resume_last(&args(&["resume", "--all", "--last"])).is_none());
+        assert!(resume_last(&args(&["resume", "--last", "--all"])).is_none());
+        assert!(resume_last(&args(&["resume", "--include-non-interactive", "--last"])).is_none());
+        assert!(resume_last(&args(&["resume", "--last", "--include-non-interactive"])).is_none());
+    }
+
+    #[test]
+    fn replaces_last_with_id_immediately_after_resume() {
+        let mut actual = args(&["resume", "prompt", "--image", "first.png", "--last"]);
+        let found = resume_last(&actual).unwrap();
+
+        found.replace_with_thread_id(&mut actual, "thread-id".to_owned());
+
+        assert_eq!(
+            actual,
+            args(&["resume", "thread-id", "prompt", "--image", "first.png"])
+        );
     }
 
     #[test]
