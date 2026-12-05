@@ -1,0 +1,210 @@
+use super::Provider;
+use std::path::{Path, PathBuf};
+
+pub(super) struct ResumeLast {
+    pub(super) argument_index: usize,
+    pub(super) cwd: Option<PathBuf>,
+}
+
+pub(super) fn resume_last(args: &[String]) -> Option<ResumeLast> {
+    let value_options = Provider::Codex.spec().value_options.unwrap_or_default();
+    let mut cwd = None;
+    let mut index = 0;
+
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "resume" {
+            return resume_selection(args, index + 1, cwd, value_options);
+        }
+        if !arg.starts_with('-') || arg == "--" {
+            return None;
+        }
+        if let Some((value, consumed)) = cd_value(args, index) {
+            cwd = Some(value);
+            index += consumed;
+        } else if value_option(arg, value_options) {
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    None
+}
+
+pub(super) fn resolve_resume_cwd(
+    cwd: Option<PathBuf>,
+    current_dir: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let Some(cwd) = cwd else {
+        return current_dir
+            .map(Path::to_path_buf)
+            .ok_or_else(|| "could not determine current directory".to_owned());
+    };
+    let logical = if cwd.is_absolute() {
+        cwd
+    } else {
+        current_dir
+            .ok_or_else(|| "could not determine current directory".to_owned())?
+            .join(cwd)
+    };
+    let canonical = std::fs::canonicalize(&logical)
+        .map_err(|e| format!("could not resolve Codex working directory: {e}"))?;
+    if logical.ancestors().any(|ancestor| {
+        ancestor.parent().and_then(Path::parent).is_some()
+            && std::fs::symlink_metadata(ancestor)
+                .is_ok_and(|metadata| metadata.file_type().is_symlink())
+    }) && canonical != logical
+    {
+        Ok(logical)
+    } else {
+        Ok(canonical)
+    }
+}
+
+fn resume_selection(
+    args: &[String],
+    mut index: usize,
+    mut cwd: Option<PathBuf>,
+    value_options: &[&str],
+) -> Option<ResumeLast> {
+    while index < args.len() {
+        let arg = args[index].as_str();
+        if arg == "--last" {
+            let mut after_selection = index + 1;
+            while after_selection < args.len() {
+                let next = args[after_selection].as_str();
+                if next == "--" {
+                    break;
+                }
+                if let Some((value, consumed)) = cd_value(args, after_selection) {
+                    cwd = Some(value);
+                    after_selection += consumed;
+                } else if value_option(next, value_options) {
+                    after_selection += 2;
+                } else {
+                    after_selection += 1;
+                }
+            }
+            return Some(ResumeLast {
+                argument_index: index,
+                cwd,
+            });
+        }
+        if !arg.starts_with('-') || arg == "--" {
+            return None;
+        }
+        if let Some((value, consumed)) = cd_value(args, index) {
+            cwd = Some(value);
+            index += consumed;
+        } else if value_option(arg, value_options) {
+            index += 2;
+        } else {
+            index += 1;
+        }
+    }
+    None
+}
+
+fn cd_value(args: &[String], index: usize) -> Option<(PathBuf, usize)> {
+    let arg = args.get(index)?.as_str();
+    if arg == "-C" || arg == "--cd" {
+        return Some((PathBuf::from(args.get(index + 1)?), 2));
+    }
+    if let Some(value) = arg.strip_prefix("--cd=") {
+        return Some((PathBuf::from(value), 1));
+    }
+    if let Some(value) = arg.strip_prefix("-C").filter(|value| !value.is_empty()) {
+        return Some((PathBuf::from(value), 1));
+    }
+    None
+}
+
+fn value_option(arg: &str, options: &[&str]) -> bool {
+    options.contains(&arg) && !arg.contains('=')
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn args(values: &[&str]) -> Vec<String> {
+        values.iter().map(|value| (*value).to_owned()).collect()
+    }
+
+    #[test]
+    fn finds_last_resume_after_options_and_uses_its_working_directory() {
+        let args = args(&[
+            "--model",
+            "gpt-5.4",
+            "--no-alt-screen",
+            "resume",
+            "--cd",
+            "../previous",
+            "--last",
+        ]);
+
+        let found = resume_last(&args).unwrap();
+
+        assert_eq!(found.argument_index, 6);
+        assert_eq!(found.cwd, Some(PathBuf::from("../previous")));
+    }
+
+    #[test]
+    fn finds_working_directory_after_the_resume_prompt() {
+        let args = args(&[
+            "resume",
+            "--last",
+            "continue the previous conversation",
+            "--cd",
+            "../previous",
+        ]);
+
+        let found = resume_last(&args).unwrap();
+
+        assert_eq!(found.argument_index, 1);
+        assert_eq!(found.cwd, Some(PathBuf::from("../previous")));
+    }
+
+    #[test]
+    fn ignores_explicit_resume_ids_and_prompt_text() {
+        assert!(resume_last(&args(&["resume", "00000000-0000-4000-8000-000000000001"]),).is_none());
+        assert!(resume_last(&args(&["continue this prompt with resume --last"])).is_none());
+    }
+
+    #[test]
+    fn does_not_treat_an_option_value_as_the_resume_subcommand() {
+        assert!(resume_last(&args(&["--model", "resume", "--last"])).is_none());
+    }
+
+    #[test]
+    fn explicit_working_directory_is_canonicalized_like_codex() {
+        let base = std::env::temp_dir().join(format!(
+            "aifuel-resume-cwd-canonicalize-{}",
+            std::process::id()
+        ));
+        let directory = base.join("project");
+        std::fs::create_dir_all(&directory).unwrap();
+        let logical = base.join(".").join("project");
+
+        let resolved = resolve_resume_cwd(Some(logical), None).unwrap();
+
+        assert_eq!(resolved, std::fs::canonicalize(&directory).unwrap());
+        std::fs::remove_dir_all(base).unwrap();
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn explicit_working_directory_keeps_codex_logical_symlink_path() {
+        let base =
+            std::env::temp_dir().join(format!("aifuel-resume-cwd-symlink-{}", std::process::id()));
+        let target = base.join("target");
+        let logical = base.join("logical");
+        std::fs::create_dir_all(&target).unwrap();
+        std::os::unix::fs::symlink(&target, &logical).unwrap();
+
+        let resolved = resolve_resume_cwd(Some(logical.clone()), None).unwrap();
+
+        assert_eq!(resolved, logical);
+        std::fs::remove_dir_all(base).unwrap();
+    }
+}

@@ -123,6 +123,14 @@ if args[:1] == ['app-server']:
        c.sendall(bytes([0x81,len(notification)]) + notification)
        __import__('time').sleep(0.05)
      result = {}
+     if method == 'thread/list':
+      with open(os.path.join(os.environ['HOME'], 'thread-list.jsonl'), 'a') as f: f.write(__import__('json').dumps(message['params'])+'\n')
+      expected_cwd = open(os.path.join(os.environ['HOME'], 'expected-cwd')).read().strip()
+      matches = message['params'].get('currentAccountOnly') == False and message['params'].get('cwd') == expected_cwd and message['params'].get('sourceKinds') == ['cli', 'vscode']
+      thread_id = '00000000-0000-4000-8000-000000000001'
+      if os.path.exists(os.path.join(os.environ['HOME'], 'bad-thread-id')): thread_id = '--dangerously-bypass-approvals-and-sandbox'
+      data = [{'id': thread_id, 'path': os.path.join(os.environ['HOME'], '.codex', 'sessions', 'resume-last.jsonl')}] if matches else []
+      result = {'data': data, 'nextCursor': None}
      if method == 'thread/loaded/list': result = {'data': (['title-thread', 'blank-thread'] if os.path.exists(os.path.join(os.environ['HOME'], 'title-state')) else ['blank-thread']), 'nextCursor': None}
      if method == 'thread/read' and message['params']['threadId'] == 'title-thread':
       state = open(os.path.join(os.environ['HOME'], 'title-state')).read().strip()
@@ -218,6 +226,167 @@ sys.exit(2)
     assert_eq!(
         fs::read_to_string(home.join(".codex/sessions/blank.jsonl")).unwrap(),
         "saved thread"
+    );
+    let project_path = home.join("project");
+    fs::create_dir_all(&project_path).unwrap();
+    let project_args = home.join(".").join("project");
+    let expected_cwd = fs::canonicalize(&project_path).unwrap();
+    fs::write(
+        home.join(".codex/sessions/resume-last.jsonl"),
+        "saved conversation from the previous Codex account",
+    )
+    .unwrap();
+    let project = project_args.to_str().unwrap();
+    fs::write(home.join("expected-cwd"), expected_cwd.to_str().unwrap()).unwrap();
+    ok(
+        home,
+        &[
+            "account",
+            "codex-daemon",
+            "run",
+            "--cd",
+            project,
+            "--model",
+            "gpt-5.4",
+            "--no-alt-screen",
+            "resume",
+            "--last",
+        ],
+    );
+    let tui_args = fs::read_to_string(home.join("tui.log")).unwrap();
+    assert!(tui_args.contains("resume 00000000-0000-4000-8000-000000000001"));
+    assert!(!tui_args.contains("--last"));
+    let list_params: serde_json::Value = serde_json::from_str(
+        fs::read_to_string(home.join("thread-list.jsonl"))
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(list_params["currentAccountOnly"], false);
+    assert_eq!(list_params["cwd"], expected_cwd.to_str().unwrap());
+    assert_eq!(
+        list_params["sourceKinds"],
+        serde_json::json!(["cli", "vscode"])
+    );
+    let mut resume_from_cwd = cmd(
+        home,
+        &[
+            "account",
+            "codex-daemon",
+            "run",
+            "--no-alt-screen",
+            "resume",
+            "--last",
+        ],
+    );
+    resume_from_cwd.current_dir(&project_path);
+    let resumed = resume_from_cwd.output().unwrap();
+    assert!(
+        resumed.status.success(),
+        "resume from the current directory failed: {}",
+        String::from_utf8_lossy(&resumed.stderr)
+    );
+    let tui_args = fs::read_to_string(home.join("tui.log")).unwrap();
+    assert!(tui_args.contains("--cd "));
+    assert!(tui_args.contains(expected_cwd.to_str().unwrap()));
+    assert!(tui_args.contains("resume 00000000-0000-4000-8000-000000000001"));
+    let list_params: serde_json::Value = serde_json::from_str(
+        fs::read_to_string(home.join("thread-list.jsonl"))
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(list_params["cwd"], expected_cwd.to_str().unwrap());
+    let after_prompt_path = home.join("after-prompt-project");
+    fs::create_dir_all(&after_prompt_path).unwrap();
+    let expected_after_prompt_cwd = fs::canonicalize(&after_prompt_path).unwrap();
+    fs::write(
+        home.join("expected-cwd"),
+        expected_after_prompt_cwd.to_str().unwrap(),
+    )
+    .unwrap();
+    ok(
+        home,
+        &[
+            "account",
+            "codex-daemon",
+            "run",
+            "resume",
+            "--last",
+            "continue the previous conversation",
+            "--cd",
+            after_prompt_path.to_str().unwrap(),
+        ],
+    );
+    let tui_args = fs::read_to_string(home.join("tui.log")).unwrap();
+    assert!(tui_args.contains("resume 00000000-0000-4000-8000-000000000001"));
+    assert!(tui_args.contains("continue the previous conversation"));
+    assert!(tui_args.contains(expected_after_prompt_cwd.to_str().unwrap()));
+    let list_params: serde_json::Value = serde_json::from_str(
+        fs::read_to_string(home.join("thread-list.jsonl"))
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(
+        list_params["cwd"],
+        expected_after_prompt_cwd.to_str().unwrap()
+    );
+    let other_project = home.join("other-project");
+    fs::create_dir_all(&other_project).unwrap();
+    let other_project = other_project.to_str().unwrap();
+    ok(
+        home,
+        &[
+            "account",
+            "codex-daemon",
+            "run",
+            "--cd",
+            other_project,
+            "resume",
+            "--last",
+        ],
+    );
+    let tui_args = fs::read_to_string(home.join("tui.log")).unwrap();
+    assert!(tui_args.contains("resume --last"));
+    assert!(!tui_args.contains("00000000-0000-4000-8000-000000000001"));
+    let list_params: serde_json::Value = serde_json::from_str(
+        fs::read_to_string(home.join("thread-list.jsonl"))
+            .unwrap()
+            .lines()
+            .last()
+            .unwrap(),
+    )
+    .unwrap();
+    assert_eq!(list_params["cwd"], other_project);
+    let tui_args_before_invalid_id = fs::read_to_string(home.join("tui.log")).unwrap();
+    fs::write(home.join("expected-cwd"), expected_cwd.to_str().unwrap()).unwrap();
+    fs::write(home.join("bad-thread-id"), "").unwrap();
+    let invalid_thread = cmd(
+        home,
+        &[
+            "account",
+            "codex-daemon",
+            "run",
+            "--cd",
+            project,
+            "resume",
+            "--last",
+        ],
+    )
+    .output()
+    .unwrap();
+    assert!(!invalid_thread.status.success());
+    assert!(String::from_utf8_lossy(&invalid_thread.stderr).contains("invalid thread ID"));
+    assert_eq!(
+        fs::read_to_string(home.join("tui.log")).unwrap(),
+        tui_args_before_invalid_id
     );
     assert_eq!(
         fs::read_to_string(home.join("server.log")).unwrap(),
