@@ -23,6 +23,8 @@ Screenshots use invented demo data. Regenerate them with `pnpm -C ui install && 
 
 Set `BIN_DIR=/usr/local/bin` (or `-BinDir` on Windows) to change the target. The installers need Rust and Cargo. The installed command has no runtime requirement. You can also run `cargo build --release -p aifuel`.
 
+To install the published release without cloning, run `cargo install aifuel --locked`. It needs Rust 1.88 or newer.
+
 ## Commands
 
 | Command | What you get |
