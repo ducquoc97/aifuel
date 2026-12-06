@@ -29,8 +29,10 @@ enum Interruption {
     Hangup,
 }
 
-/// Waits for one [`Interruption`]. Unix delivers all three; Windows only
-/// delivers Ctrl-C, so the other two never arrive there.
+/// Waits for one [`Interruption`]. `aifuel account run` supervises a child
+/// with Unix process groups and signals, so it only runs on Unix; on other
+/// platforms `command` stops before any of this is used and the type only keeps
+/// the module compiling.
 #[cfg(unix)]
 struct Interrupts(tokio::signal::unix::Signal);
 
@@ -52,21 +54,16 @@ impl Interrupts {
 }
 
 #[cfg(not(unix))]
-struct Interrupts(Interruption);
+struct Interrupts;
 
 #[cfg(not(unix))]
 impl Interrupts {
-    fn new(kind: Interruption) -> Result<Self, String> {
-        Ok(Self(kind))
+    fn new(_kind: Interruption) -> Result<Self, String> {
+        Ok(Self)
     }
 
     async fn recv(&mut self) {
-        match self.0 {
-            Interruption::Interrupt => {
-                let _ = tokio::signal::ctrl_c().await;
-            }
-            Interruption::Terminate | Interruption::Hangup => std::future::pending::<()>().await,
-        }
+        std::future::pending::<()>().await
     }
 }
 
@@ -92,6 +89,12 @@ enum Watch {
 }
 
 pub fn command(args: &[String]) -> Result<u8, String> {
+    if cfg!(not(unix)) {
+        return Err(
+            "`aifuel account run` is not supported on Windows yet. Switch accounts with `aifuel account switch` and restart your agent."
+                .into(),
+        );
+    }
     let request = parse(args)?;
     let store = Store::from_environment()?;
     let runtime = runtime()?;
