@@ -42,12 +42,13 @@ fn compressed_history_resolves_and_timed_out_lookup_allows_account_switch() {
     fs::write(home.join("next-account"), "a").unwrap();
     ok(home, &["account", "codex-daemon", "login", "a"]);
 
-    let mut server = Server(
+    let mut server = Server::new(
         cmd(home, &["account", "codex-daemon", "serve"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
+        home,
     );
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
@@ -61,6 +62,34 @@ fn compressed_history_resolves_and_timed_out_lookup_allows_account_switch() {
         );
         thread::sleep(Duration::from_millis(25));
     }
+
+    let identity: serde_json::Value =
+        serde_json::from_slice(&fs::read(home.join("daemon-identity.json")).unwrap()).unwrap();
+    assert_eq!(identity["AIFUEL_CODEX_DAEMON"], "1");
+    assert_eq!(
+        identity["AIFUEL_CODEX_ENDPOINT"],
+        home.join(".config/aifuel/accounts/codex-daemon/app.sock")
+            .to_string_lossy()
+            .as_ref()
+    );
+    assert_eq!(
+        identity["AIFUEL_CODEX_BACKEND_SOCKET"],
+        home.join(".config/aifuel/accounts/codex-daemon/backend.sock")
+            .to_string_lossy()
+            .as_ref()
+    );
+    assert_eq!(
+        identity["AIFUEL_CODEX_BIN"],
+        home.join("bin/codex").to_string_lossy().as_ref()
+    );
+    assert!(
+        identity["CODEX_HOME"]
+            .as_str()
+            .unwrap()
+            .contains("/logins/")
+    );
+    assert_eq!(identity["TMUX"], "unset");
+    assert_eq!(identity["TMUX_PANE"], "unset");
 
     let expected_cwd = fs::canonicalize(&project).unwrap();
     fs::write(home.join("expected-cwd"), expected_cwd.to_str().unwrap()).unwrap();
@@ -105,8 +134,28 @@ fn compressed_history_resolves_and_timed_out_lookup_allows_account_switch() {
             "--last",
         ],
     )
-    .output()
+    .stdout(Stdio::null())
+    .stderr(Stdio::piped())
+    .spawn()
     .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(5);
+    while !home.join("thread-list-entered").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "stalled history request did not reach the fake server"
+        );
+        thread::sleep(Duration::from_millis(20));
+    }
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(home.join(".config/aifuel/accounts/codex-daemon/switch.lock"))
+        .unwrap();
+    assert!(
+        fs4::FileExt::try_lock(&lock).is_err(),
+        "resume --last must hold the nonblocking switch lock while querying history"
+    );
+    let lookup_started = Instant::now();
+    let timed_out = timed_out.wait_with_output().unwrap();
     assert!(
         !timed_out.status.success(),
         "a stalled history lookup should time out"
@@ -117,6 +166,18 @@ fn compressed_history_resolves_and_timed_out_lookup_allows_account_switch() {
         "unexpected timeout error: {}",
         String::from_utf8_lossy(&timed_out.stderr)
     );
+    assert!(
+        lookup_started.elapsed() < Duration::from_secs(8),
+        "a stalled history lookup held the switch lock beyond its shared deadline"
+    );
+    drop(lock);
+    let lock = fs::OpenOptions::new()
+        .write(true)
+        .open(home.join(".config/aifuel/accounts/codex-daemon/switch.lock"))
+        .unwrap();
+    fs4::FileExt::try_lock(&lock)
+        .expect("the switch lock was not released after the bounded history lookup");
+    drop(lock);
     fs::remove_file(home.join("hang-thread-list")).unwrap();
 
     ok(home, &["account", "switch", "codex", "a"]);
@@ -132,5 +193,34 @@ fn compressed_history_resolves_and_timed_out_lookup_allows_account_switch() {
         );
         thread::sleep(Duration::from_millis(25));
     }
+    fs::write(home.join("scan-fallback"), "").unwrap();
+    ok(
+        home,
+        &[
+            "account",
+            "codex-daemon",
+            "run",
+            "--cd",
+            project.to_str().unwrap(),
+            "resume",
+            "--last",
+        ],
+    );
+    let tui_args = fs::read_to_string(home.join("tui.log")).unwrap();
+    assert!(
+        tui_args.contains("resume 00000000-0000-4000-8000-000000000002"),
+        "transcript-scan retry did not return the saved thread: {tui_args}"
+    );
+    let requests: Vec<serde_json::Value> = fs::read_to_string(home.join("thread-list.jsonl"))
+        .unwrap()
+        .lines()
+        .rev()
+        .take(2)
+        .map(|line| serde_json::from_str(line).unwrap())
+        .collect();
+    assert_eq!(requests[0]["useStateDbOnly"], false);
+    assert_eq!(requests[1]["useStateDbOnly"], true);
+    fs::remove_file(home.join("scan-fallback")).unwrap();
     assert!(server.0.try_wait().unwrap().is_none());
+    server.stop().unwrap();
 }

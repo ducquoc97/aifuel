@@ -31,12 +31,13 @@ if args[:1] == ['app-server']:
     .unwrap();
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o700)).unwrap();
     ok(home, &["account", "codex-daemon", "login", "a"]);
-    let mut server = Server(
+    let mut server = Server::new(
         cmd(home, &["account", "codex-daemon", "serve"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
+        home,
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     while !home.join("startup-pid").exists() {
@@ -115,12 +116,13 @@ if args[:1] == ['app-server']:
         "startup child was not reaped"
     );
     fs::remove_file(home.join("startup-pid")).unwrap();
-    let mut crashed = Server(
+    let mut crashed = Server::new(
         cmd(home, &["account", "codex-daemon", "serve"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
+        home,
     );
     let deadline = Instant::now() + Duration::from_secs(10);
     while !home.join("startup-pid").exists() {

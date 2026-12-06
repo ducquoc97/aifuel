@@ -243,12 +243,32 @@ fn send(store: &Store, id: &str) -> Result<bool, String> {
     }
 }
 
+fn send_tui_request(store: &Store, id: &str) -> Result<bool, String> {
+    match request_with_timeout(store, id, Some(Duration::from_secs(3)))?.as_deref() {
+        None => Ok(false),
+        Some("OK") => Ok(true),
+        Some(response) => Err(format!("managed Codex server request failed: {response}")),
+    }
+}
+
 fn request(store: &Store, id: &str) -> Result<Option<String>, String> {
+    request_with_timeout(store, id, None)
+}
+
+fn request_with_timeout(
+    store: &Store,
+    id: &str,
+    timeout: Option<Duration>,
+) -> Result<Option<String>, String> {
     if !control(store).exists() {
         startup::ensure_daemon_absent(store)?;
         return Ok(None);
     }
-    let mut stream = match UnixStream::connect(control(store)) {
+    let connect_result = match timeout {
+        Some(duration) => threads::connect_socket(&control(store), Instant::now() + duration),
+        None => UnixStream::connect(control(store)),
+    };
+    let mut stream = match connect_result {
         Ok(stream) => stream,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             startup::ensure_daemon_absent(store)?;
@@ -270,8 +290,17 @@ fn request(store: &Store, id: &str) -> Result<Option<String>, String> {
         }
         Err(e) => return Err(format!("could not contact managed Codex server: {e}")),
     };
+    if timeout.is_some() {
+        stream
+            .set_nonblocking(false)
+            .map_err(|e| format!("could not configure managed Codex server request: {e}"))?;
+    }
+    let timeout = timeout.unwrap_or(Duration::from_secs(3600));
     stream
-        .set_read_timeout(Some(Duration::from_secs(3600)))
+        .set_read_timeout(Some(timeout))
+        .map_err(|e| e.to_string())?;
+    stream
+        .set_write_timeout(Some(timeout))
         .map_err(|e| e.to_string())?;
     writeln!(stream, "{id}").map_err(|e| e.to_string())?;
     let mut response = String::new();

@@ -53,7 +53,8 @@ pub(super) fn start_server(
         })?;
     let _marker_guard = SocketGuard(marker_path);
     let url = format!("unix://{}", backend(store).display());
-    let mut child = Command::new(binary()?)
+    let codex_binary = binary()?;
+    let mut child = Command::new(&codex_binary)
         .args([
             "app-server",
             "-c",
@@ -61,9 +62,15 @@ pub(super) fn start_server(
             "--listen",
             &url,
         ])
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
         .env_remove("CODEX_ACCESS_TOKEN")
         .env_remove("CODEX_API_KEY")
         .env_remove("OPENAI_API_KEY")
+        .env("AIFUEL_CODEX_BIN", &codex_binary)
+        .env("AIFUEL_CODEX_DAEMON", "1")
+        .env("AIFUEL_CODEX_ENDPOINT", endpoint(store))
+        .env("AIFUEL_CODEX_BACKEND_SOCKET", backend(store))
         .env("CODEX_HOME", home)
         .env(
             "CODEX_SQLITE_HOME",

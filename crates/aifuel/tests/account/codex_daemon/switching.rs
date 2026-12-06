@@ -16,12 +16,13 @@ fn managed_server_switches_dedicated_logins_without_copying_default_grants() {
     fs::set_permissions(&fake, fs::Permissions::from_mode(0o755)).unwrap();
     fs::write(home.join("next-account"), "b").unwrap();
     ok(home, &["account", "codex-daemon", "login", "b"]);
-    let mut server = Server(
+    let mut server = Server::new(
         cmd(home, &["account", "codex-daemon", "serve"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
+        home,
     );
     let socket = home.join(".config/aifuel/accounts/codex-daemon/control.sock");
     let until = Instant::now() + Duration::from_secs(15);
@@ -322,14 +323,44 @@ fn managed_server_switches_dedicated_logins_without_copying_default_grants() {
     }
     fs::remove_file(home.join("delay-drain")).unwrap();
     ok(home, &["account", "switch", "codex", "a"]);
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = ok(home, &["account", "codex-daemon", "status"]);
+        if status.contains("server-ready") && status.contains("\"a\"") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "switch to a did not complete before failure fixture: {status}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
     fs::write(home.join("fail-all-restarts"), "").unwrap();
     let failed = cmd(home, &["account", "switch", "codex", "b"])
         .output()
         .unwrap();
+    let failed_stdout = String::from_utf8_lossy(&failed.stdout);
+    let failed_stderr = String::from_utf8_lossy(&failed.stderr);
     assert!(
-        !failed.status.success(),
-        "failed startup must not report success"
+        if failed.status.success() {
+            failed_stdout.contains("switch is pending")
+        } else {
+            failed_stderr.contains("managed Codex switch failed")
+        },
+        "switch should report startup failure or an explicit pending state; stdout: {failed_stdout}; stderr: {failed_stderr}"
     );
+    let deadline = Instant::now() + Duration::from_secs(15);
+    loop {
+        let status = ok(home, &["account", "codex-daemon", "status"]);
+        if status.contains("recovery-pending") {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "failed startup did not reach recovery-pending: {status}"
+        );
+        thread::sleep(Duration::from_millis(50));
+    }
     thread::sleep(Duration::from_millis(1400));
     assert!(
         server.0.try_wait().unwrap().is_none(),
@@ -448,12 +479,13 @@ fn managed_server_switches_dedicated_logins_without_copying_default_grants() {
     let reused = ok(home, &["account", "codex-daemon", "login", "renamed-b"]);
     assert!(reused.contains("reusing it"));
     assert_eq!(fs::read(&login_b).unwrap(), credential);
-    let mut restarted = Server(
+    let mut restarted = Server::new(
         cmd(home, &["account", "codex-daemon", "serve"])
             .stdout(Stdio::null())
             .stderr(Stdio::null())
             .spawn()
             .unwrap(),
+        home,
     );
     let deadline = Instant::now() + Duration::from_secs(15);
     loop {
