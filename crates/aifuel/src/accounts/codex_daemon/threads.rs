@@ -10,6 +10,7 @@ use std::{
 };
 use tungstenite::{Message, WebSocket};
 
+#[derive(Debug, PartialEq)]
 pub(super) struct ThreadCandidate {
     pub(super) id: String,
     pub(super) rollout: std::path::PathBuf,
