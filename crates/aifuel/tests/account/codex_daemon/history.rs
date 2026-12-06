@@ -1,6 +1,25 @@
 use super::common::*;
 
 #[test]
+fn resume_without_server_keeps_the_startup_hint() {
+    let directory = TestDirectory::new("codex-history-no-server");
+    let result = cmd(
+        directory.path(),
+        &["account", "codex-daemon", "run", "resume", "--last"],
+    )
+    .output()
+    .unwrap();
+
+    assert!(!result.status.success());
+    assert!(
+        String::from_utf8_lossy(&result.stderr)
+            .contains("start `aifuel account codex-daemon serve` first"),
+        "unexpected error: {}",
+        String::from_utf8_lossy(&result.stderr)
+    );
+}
+
+#[test]
 fn compressed_history_resolves_and_timed_out_lookup_allows_account_switch() {
     let directory = TestDirectory::new("codex-history");
     let home = directory.path();
