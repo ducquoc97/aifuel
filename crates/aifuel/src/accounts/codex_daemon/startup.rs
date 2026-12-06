@@ -166,6 +166,7 @@ pub(super) fn server_is_ready(store: &Store, child: &mut Child) -> Result<bool, 
 }
 
 pub(super) fn try_switch_lock(store: &Store) -> Result<Option<std::fs::File>, String> {
+    create_private_dir(&root(store))?;
     let file = std::fs::OpenOptions::new()
         .write(true)
         .create(true)
