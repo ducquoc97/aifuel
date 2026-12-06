@@ -8,8 +8,8 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
-aifuel-app = { path = "../aifuel-app", version = "0.1" }
-aifuel-core = { path = "../aifuel-core", version = "0.1" }
+aifuel-app = { path = "../aifuel-app", version = "0.2" }
+aifuel-core = { path = "../aifuel-core", version = "0.2" }
 futures-util.workspace = true
 process-wrap.workspace = true
 reqwest.workspace = true

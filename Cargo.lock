@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "aifuel"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aifuel-app",
  "aifuel-core",
@@ -29,7 +29,7 @@ dependencies = [
 
 [[package]]
 name = "aifuel-app"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aifuel-core",
  "fs4",
@@ -44,7 +44,7 @@ dependencies = [
 
 [[package]]
 name = "aifuel-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -52,7 +52,7 @@ dependencies = [
 
 [[package]]
 name = "aifuel-mcp"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aifuel-app",
  "aifuel-core",
@@ -70,7 +70,7 @@ dependencies = [
 
 [[package]]
 name = "aifuel-providers"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aifuel-app",
  "aifuel-core",
@@ -90,7 +90,7 @@ dependencies = [
 
 [[package]]
 name = "aifuel-runtime"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aifuel-app",
  "aifuel-core",
