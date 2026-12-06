@@ -17,9 +17,13 @@ fn main() {
 
     println!("cargo:rerun-if-changed=build.rs");
 
-    // A published crate has no ../../ui: it ships the bundle in ui-dist, which
-    // `cargo package` includes. Only a workspace checkout builds and copies it.
-    if !ui.join("package.json").exists() {
+    // A published crate ships the bundle in ui-dist, which `cargo package`
+    // includes, and always carries Cargo.toml.orig. Only a workspace checkout
+    // builds and copies it. Checking for ../../ui alone is not enough: a vendored
+    // crate can sit beside an unrelated ui directory, and this script must never
+    // run pnpm in, or embed files from, a directory that is not this workspace's.
+    let published = manifest.join("Cargo.toml.orig").exists();
+    if published || !ui.join("package.json").exists() {
         println!("cargo:rerun-if-changed={}", bundle.display());
         if !bundle.join("index.html").exists() {
             panic!(
@@ -60,15 +64,10 @@ fn main() {
     sync_bundle(&ui.join("dist"), &bundle);
 }
 
-/// Copies the built bundle into the crate when it is missing or older than ui/dist.
+/// Replaces the crate's copy of the built bundle with ui/dist.
 fn sync_bundle(dist: &Path, bundle: &Path) {
-    let up_to_date = match (newest_mtime(dist), newest_mtime(bundle)) {
-        (Ok(built), Ok(copied)) => copied >= built && bundle.join("index.html").exists(),
-        _ => false,
-    };
-    if up_to_date {
-        return;
-    }
+    // Always replace the copy: comparing mtimes would keep a stale bundle when
+    // ui/dist is restored from a cache or archive with older timestamps.
     if bundle.exists() {
         std::fs::remove_dir_all(bundle).expect("could not clear ui-dist");
     }

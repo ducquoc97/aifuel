@@ -41,7 +41,7 @@ jobs:
       - run: pnpm -C ui build
       - run: cargo test --workspace --locked
       - name: Packaged crate must ship the dashboard
-        run: cargo package -p aifuel --list --allow-dirty --locked | grep -qx 'ui-dist/index.html'
+        run: cargo package -p aifuel --list --allow-dirty --locked | grep -x 'ui-dist/index.html' > /dev/null
 
   build:
     name: Build ${{ matrix.name }}
