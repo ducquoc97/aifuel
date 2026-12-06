@@ -20,7 +20,52 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::{Child, Command};
-use tokio::signal::unix::{SignalKind, signal};
+
+/// A process signal that interrupts or ends a watched session.
+#[derive(Clone, Copy)]
+enum Interruption {
+    Interrupt,
+    Terminate,
+    Hangup,
+}
+
+/// Waits for one [`Interruption`]. `aifuel account run` supervises a child
+/// with Unix process groups and signals, so it only runs on Unix; on other
+/// platforms `command` stops before any of this is used and the type only keeps
+/// the module compiling.
+#[cfg(unix)]
+struct Interrupts(tokio::signal::unix::Signal);
+
+#[cfg(unix)]
+impl Interrupts {
+    fn new(kind: Interruption) -> Result<Self, String> {
+        use tokio::signal::unix::{SignalKind, signal};
+        let kind = match kind {
+            Interruption::Interrupt => SignalKind::interrupt(),
+            Interruption::Terminate => SignalKind::terminate(),
+            Interruption::Hangup => SignalKind::hangup(),
+        };
+        signal(kind).map(Self).map_err(|error| error.to_string())
+    }
+
+    async fn recv(&mut self) {
+        self.0.recv().await;
+    }
+}
+
+#[cfg(not(unix))]
+struct Interrupts;
+
+#[cfg(not(unix))]
+impl Interrupts {
+    fn new(_kind: Interruption) -> Result<Self, String> {
+        Ok(Self)
+    }
+
+    async fn recv(&mut self) {
+        std::future::pending::<()>().await
+    }
+}
 
 /// Percent remaining at or below which a quota window counts as exhausted.
 const EXHAUSTED_REMAINING: f64 = 0.5;
@@ -44,6 +89,12 @@ enum Watch {
 }
 
 pub fn command(args: &[String]) -> Result<u8, String> {
+    if cfg!(not(unix)) {
+        return Err(
+            "`aifuel account run` is not supported on Windows yet. Switch accounts with `aifuel account switch` and restart your agent."
+                .into(),
+        );
+    }
     let request = parse(args)?;
     let store = Store::from_environment()?;
     let runtime = runtime()?;
@@ -516,9 +567,9 @@ impl<'a> Session<'a> {
         let mut ticks =
             tokio::time::interval_at(tokio::time::Instant::now() + self.interval, self.interval);
         let mut probes = tokio::time::interval(SESSION_PROBE);
-        let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
-        let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
-        let mut hangup = signal(SignalKind::hangup()).map_err(|error| error.to_string())?;
+        let mut interrupt = Interrupts::new(Interruption::Interrupt)?;
+        let mut terminate = Interrupts::new(Interruption::Terminate)?;
+        let mut hangup = Interrupts::new(Interruption::Hangup)?;
         let mut cooldown = 0_u32;
         loop {
             tokio::select! {
