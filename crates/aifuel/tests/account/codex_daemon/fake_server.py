@@ -60,6 +60,9 @@ if args[:1] == ['app-server']:
      result = {}
      if method == 'thread/list':
       with open(os.path.join(os.environ['HOME'], 'thread-list.jsonl'), 'a') as f: f.write(__import__('json').dumps(message['params'])+'\n')
+      if os.path.exists(os.path.join(os.environ['HOME'], 'hang-thread-list')):
+       open(os.path.join(os.environ['HOME'], 'thread-list-entered'), 'w').close()
+       __import__('time').sleep(5)
       expected_cwd = open(os.path.join(os.environ['HOME'], 'expected-cwd')).read().strip()
       matches = message['params'].get('currentAccountOnly') == False and message['params'].get('cwd') == expected_cwd and message['params'].get('sourceKinds') == ['cli', 'vscode']
       thread_id = '00000000-0000-4000-8000-000000000002' if message['params'].get('modelProviders') == [] else '00000000-0000-4000-8000-000000000001'

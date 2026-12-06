@@ -49,12 +49,20 @@ pub(super) fn latest_thread(endpoint: &Path, cwd: &Path) -> Result<Option<String
             .get("path")
             .and_then(serde_json::Value::as_str)
             .map(Path::new);
-        if path.is_some_and(|path| path.is_absolute() && path.is_file()) {
+        if path.is_some_and(|path| path.is_absolute() && rollout_exists(path)) {
             return Ok(Some(id.to_owned()));
         }
     }
 
     Ok(None)
+}
+
+fn rollout_exists(path: &Path) -> bool {
+    path.is_file()
+        || (path
+            .extension()
+            .is_some_and(|extension| extension == "jsonl")
+            && path.with_extension("jsonl.zst").is_file())
 }
 
 pub(super) fn preserve_threads(backend: &Path) -> Result<(), String> {
