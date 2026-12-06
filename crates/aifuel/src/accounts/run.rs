@@ -20,7 +20,55 @@ use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::time::Duration;
 use tokio::process::{Child, Command};
-use tokio::signal::unix::{SignalKind, signal};
+
+/// A process signal that interrupts or ends a watched session.
+#[derive(Clone, Copy)]
+enum Interruption {
+    Interrupt,
+    Terminate,
+    Hangup,
+}
+
+/// Waits for one [`Interruption`]. Unix delivers all three; Windows only
+/// delivers Ctrl-C, so the other two never arrive there.
+#[cfg(unix)]
+struct Interrupts(tokio::signal::unix::Signal);
+
+#[cfg(unix)]
+impl Interrupts {
+    fn new(kind: Interruption) -> Result<Self, String> {
+        use tokio::signal::unix::{SignalKind, signal};
+        let kind = match kind {
+            Interruption::Interrupt => SignalKind::interrupt(),
+            Interruption::Terminate => SignalKind::terminate(),
+            Interruption::Hangup => SignalKind::hangup(),
+        };
+        signal(kind).map(Self).map_err(|error| error.to_string())
+    }
+
+    async fn recv(&mut self) {
+        self.0.recv().await;
+    }
+}
+
+#[cfg(not(unix))]
+struct Interrupts(Interruption);
+
+#[cfg(not(unix))]
+impl Interrupts {
+    fn new(kind: Interruption) -> Result<Self, String> {
+        Ok(Self(kind))
+    }
+
+    async fn recv(&mut self) {
+        match self.0 {
+            Interruption::Interrupt => {
+                let _ = tokio::signal::ctrl_c().await;
+            }
+            Interruption::Terminate | Interruption::Hangup => std::future::pending::<()>().await,
+        }
+    }
+}
 
 /// Percent remaining at or below which a quota window counts as exhausted.
 const EXHAUSTED_REMAINING: f64 = 0.5;
@@ -516,9 +564,9 @@ impl<'a> Session<'a> {
         let mut ticks =
             tokio::time::interval_at(tokio::time::Instant::now() + self.interval, self.interval);
         let mut probes = tokio::time::interval(SESSION_PROBE);
-        let mut interrupt = signal(SignalKind::interrupt()).map_err(|error| error.to_string())?;
-        let mut terminate = signal(SignalKind::terminate()).map_err(|error| error.to_string())?;
-        let mut hangup = signal(SignalKind::hangup()).map_err(|error| error.to_string())?;
+        let mut interrupt = Interrupts::new(Interruption::Interrupt)?;
+        let mut terminate = Interrupts::new(Interruption::Terminate)?;
+        let mut hangup = Interrupts::new(Interruption::Hangup)?;
         let mut cooldown = 0_u32;
         loop {
             tokio::select! {
