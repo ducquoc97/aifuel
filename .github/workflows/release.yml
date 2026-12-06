@@ -40,6 +40,8 @@ jobs:
       - run: pnpm -C ui install --frozen-lockfile
       - run: pnpm -C ui build
       - run: cargo test --workspace --locked
+      - name: Packaged crate must ship the dashboard
+        run: cargo package -p aifuel --list --allow-dirty --locked | grep -qx 'ui-dist/index.html'
 
   build:
     name: Build ${{ matrix.name }}

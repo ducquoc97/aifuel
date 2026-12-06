@@ -2,8 +2,10 @@
 //! ui/dist. Everything the browser downloads is compiled into the
 //! binary - no runtime file reads, no CDN.
 //!
-//! Rebuild the bundle with `cd ui && pnpm build` before `cargo build`;
-//! build.rs produces it automatically when ui/dist is missing.
+//! build.rs copies ui/dist into this crate's ui-dist directory, because a
+//! published crate cannot read files outside its own directory. Rebuild the
+//! bundle with `cd ui && pnpm build` before `cargo build`; build.rs produces
+//! it automatically when ui/dist is missing.
 
 use rust_embed::RustEmbed;
 use std::borrow::Cow;
@@ -12,7 +14,7 @@ use std::borrow::Cow;
 /// the font files under fonts/. Paths inside the archive have no
 /// leading slash.
 #[derive(RustEmbed)]
-#[folder = "../../ui/dist"]
+#[folder = "ui-dist"]
 struct Dist;
 
 /// A static asset's embedded bytes and its Content-Type.

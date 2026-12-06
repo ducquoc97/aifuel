@@ -2,3 +2,4 @@ __pycache__/
 target/
 ui/node_modules/
 ui/dist/
+crates/aifuel/ui-dist/
