@@ -59,6 +59,19 @@ prepare)
         echo "error: could not write version $VERSION into $DIR/Cargo.toml; the worktree is left for inspection" >&2
         exit 1
     fi
+    # Internal path dependencies pin "MAJOR.MINOR"; follow a minor or major bump.
+    OLD_MM=${OLD%.*}
+    NEW_MM=${VERSION%.*}
+    if [ "$OLD_MM" != "$NEW_MM" ]; then
+        for manifest in "$DIR"/crates/*/Cargo.toml; do
+            sed -i.bak "/path = \"..\/aifuel-/s/version = \"$OLD_MM\"/version = \"$NEW_MM\"/" "$manifest"
+            rm -f "$manifest.bak"
+        done
+        if grep -q "path = \"../aifuel-.*version = \"$OLD_MM\"" "$DIR"/crates/*/Cargo.toml; then
+            echo "error: some internal dependencies still require $OLD_MM; the worktree is left for inspection" >&2
+            exit 1
+        fi
+    fi
     (cd "$DIR" && cargo update --workspace --offline -q && cargo metadata --locked --offline --format-version 1 >/dev/null)
     git -C "$DIR" add Cargo.toml Cargo.lock
     git -C "$DIR" commit -q -m "chore(release): $VERSION"
@@ -73,9 +86,16 @@ tag)
         echo "error: origin/main has version $OLD, not $VERSION; merge the release PR first" >&2
         exit 1
     fi
+    SHA=$(git rev-parse origin/main)
+    LOCAL_TAG=0
     if git rev-parse -q --verify "refs/tags/$TAG" >/dev/null; then
-        echo "error: tag $TAG already exists locally" >&2
-        exit 1
+        # A tag made by an earlier run without --push may be pushed now, but
+        # only if it still points at origin/main.
+        if [ "$(git rev-parse "refs/tags/$TAG^{commit}")" != "$SHA" ]; then
+            echo "error: tag $TAG exists locally but does not point at origin/main" >&2
+            exit 1
+        fi
+        LOCAL_TAG=1
     fi
     set +e
     git ls-remote --exit-code --tags origin "refs/tags/$TAG" >/dev/null 2>&1
@@ -88,9 +108,12 @@ tag)
         echo "error: could not check origin for $TAG (exit $REMOTE)" >&2
         exit 1
     fi
-    SHA=$(git rev-parse origin/main)
-    git tag -a "$TAG" -m "$TAG" "$SHA"
-    echo "Created $TAG on $SHA"
+    if [ "$LOCAL_TAG" -eq 0 ]; then
+        git tag -a "$TAG" -m "$TAG" "$SHA"
+        echo "Created $TAG on $SHA"
+    else
+        echo "Using existing local $TAG on $SHA"
+    fi
     if [ "$PUSH" = "--push" ]; then
         git push origin "refs/tags/$TAG"
         echo "Pushed $TAG; the Release workflow is starting"
