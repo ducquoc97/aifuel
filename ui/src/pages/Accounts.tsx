@@ -87,26 +87,33 @@ export default function Accounts() {
     load(false);
   }, [load]);
 
-  const mutate = async (path: string, body: unknown, done: (r: never) => string) => {
+  const mutate = async (
+    path: string,
+    body: Record<string, unknown>,
+    done: (r: never) => string,
+    skipCheck?: string,
+  ): Promise<void> => {
     setBusy(true);
     try {
       const r = await apiPost(path, body);
       toast.success(done(r as never));
       await load(true);
     } catch (e) {
-      toast.error((e as Error).message);
+      const message = (e as Error).message;
+      // The server refuses a Claude switch while Claude runs. Skipping that
+      // check is the user's explicit choice, shown with the server's reason.
+      if (skipCheck && message.includes("--offline-confirmed")
+        && window.confirm(`${message}\n\n${skipCheck}`)) {
+        return await mutate(path, { ...body, offline_confirmed: true }, done);
+      }
+      toast.error(message);
     } finally {
       setBusy(false);
     }
   };
 
   const switchTo = (a: AccountView) => {
-    if (a.provider === "claude" && !window.confirm(
-      `Stop Claude Code and all other processes that write its login before switching to ${a.label}. Keep them stopped until the switch finishes. Have you stopped them?`,
-    )) return;
-    const body = a.provider === "claude"
-      ? { provider: a.provider, id: a.id, selection: a.selection, offline_confirmed: true }
-      : { provider: a.provider, id: a.id, selection: a.selection };
+    const body = { provider: a.provider, id: a.id, selection: a.selection };
     return mutate("/api/accounts/switch", body, (r: SwitchResult) =>
       a.provider === "claude"
         ? `Default Claude Code login is now ${r.label}. You can restart Claude Code.`
@@ -117,6 +124,9 @@ export default function Accounts() {
         : r.live_reload
         ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Running sessions pick it up on their next request.`
         : `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Restart running sessions and continue with: ${r.resume}`,
+      a.provider === "claude"
+        ? `Switch to ${a.label} anyway? Only do this if Claude and every other process that writes its login is stopped.`
+        : undefined,
     );
   };
 
