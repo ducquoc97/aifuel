@@ -81,7 +81,7 @@ pub fn command(args: &[String]) -> Result<u8, String> {
         index += 1;
     }
     if provider == Some(Provider::Claude) {
-        return Err("automatic Claude switching is disabled; stop Claude and all credential writers and switch manually with --offline-confirmed".to_owned());
+        return Err("automatic Claude switching is disabled; switch manually with `aifuel account switch claude ID`".to_owned());
     }
     if provider.is_none() {
         eprintln!(

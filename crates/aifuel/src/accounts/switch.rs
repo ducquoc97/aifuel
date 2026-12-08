@@ -37,7 +37,10 @@ fn claude_running_warning(provider: Provider) -> Option<String> {
     }
     #[cfg(target_os = "linux")]
     {
-        let pids = running_claude(std::path::Path::new("/proc")).ok()?;
+        // An unreadable process list is unknown, so warn in general terms.
+        let Ok(pids) = running_claude(std::path::Path::new("/proc")) else {
+            return Some("If Claude is running, it may overwrite the new login (race on the refresh token); restart it now".to_owned());
+        };
         if pids.is_empty() {
             return None;
         }
@@ -153,7 +156,8 @@ pub(super) fn switch_checked(
             }
         }
     }
-    report.warning = warning;
+    // Nothing changed when the account was already the default.
+    report.warning = warning.filter(|_| !report.already_active);
     Ok(report)
 }
 
@@ -296,7 +300,7 @@ fn switch_locked(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn setup() -> (Store, Account, Account, Account) {
