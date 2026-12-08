@@ -82,6 +82,7 @@ pub struct SwitchBody {
     pub id: Option<String>,
     #[serde(default)]
     pub best: bool,
+    /// Ignored; kept so older clients keep working.
     #[serde(default)]
     pub offline_confirmed: bool,
     #[serde(default)]
@@ -129,7 +130,6 @@ pub async fn list(force: bool) -> Result<Value, String> {
 }
 
 pub async fn switch(body: SwitchBody) -> Result<Value, String> {
-    super::switch::require_offline_confirmation(body.provider, body.offline_confirmed)?;
     let store = Store::from_environment()?;
     let (id, identity) = match (body.id, body.best) {
         (Some(id), false) => {
@@ -150,7 +150,6 @@ pub async fn switch(body: SwitchBody) -> Result<Value, String> {
         body.provider,
         &id,
         identity.as_deref(),
-        body.offline_confirmed,
     )?;
     invalidate();
     let spec = body.provider.spec();
@@ -161,6 +160,7 @@ pub async fn switch(body: SwitchBody) -> Result<Value, String> {
         "saved_previous": report.saved.as_ref().map(|account| account.id.clone()),
         "managed_followed": report.managed_followed,
         "managed_pending": report.managed_pending,
+        "warning": report.warning,
         "live_reload": spec.live_reload && body.provider != Provider::Claude,
         "resume": format!("{} {}", body.provider.as_str(), (spec.resume_args)(None).join(" ")),
     }))

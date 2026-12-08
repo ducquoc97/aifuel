@@ -9,7 +9,7 @@ fn switch(
     provider: Provider,
     id: &str,
 ) -> Result<super::switch::SwitchReport, String> {
-    super::switch::switch_checked(store, provider, id, None, true)
+    super::switch::switch_checked(store, provider, id, None)
 }
 use aifuel_core::QuotaWindow;
 use base64::Engine;

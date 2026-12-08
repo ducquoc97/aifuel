@@ -22,4 +22,4 @@ mod tests;
 
 pub use spec::Provider;
 pub use store::{Account, Store};
-pub use switch::{switch, switch_offline_confirmed};
+pub use switch::switch;

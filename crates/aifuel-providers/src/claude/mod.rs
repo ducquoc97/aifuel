@@ -87,14 +87,14 @@ pub(crate) async fn collect_snapshot(
             && usage.status == ProviderStatus::Ok
         {
             usage.detail = Some(format!(
-                "Cached {} ago · session expired, run `claude` to refresh",
+                "Cached {} ago · token expired, run `claude` once to renew",
                 usage_cache::short(age)
             ));
             return usage;
         }
         return ProviderUsage::error(
             ProviderKey::Claude,
-            "Claude session expired - run `claude` interactively to re-authenticate",
+            "Claude token expired - run `claude` once to renew, no re-login needed",
         );
     }
     let Some(token) =

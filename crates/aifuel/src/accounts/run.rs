@@ -223,7 +223,7 @@ pub(super) async fn choose(
 fn ensure_not_default(store: &Store, account: &Account) -> Result<(), String> {
     if is_default(store, account)? {
         let next = if account.provider == Provider::Claude {
-            "Run the plain command, or stop Claude and all other credential writers, then run `aifuel account switch claude <other> --offline-confirmed`. Keep them stopped until the switch finishes.".to_owned()
+            "Run the plain command, or quit Claude and all other credential writers, then run `aifuel account switch claude <other>` and keep them stopped until it finishes.".to_owned()
         } else {
             format!(
                 "Run the plain command, or `aifuel account switch {} <other>` first.",

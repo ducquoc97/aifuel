@@ -140,7 +140,7 @@ fn tick(
                 .ok_or("selected account is missing from quota results")?
                 .identity
                 .as_str();
-            let report = switch::switch_checked(store, provider, &id, Some(identity), false)?;
+            let report = switch::switch_checked(store, provider, &id, Some(identity))?;
             if let Some(saved) = &report.saved {
                 println!(
                     "{}: saved the current login as {} ({}) before switching",
