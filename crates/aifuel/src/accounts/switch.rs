@@ -15,6 +15,8 @@ pub struct SwitchReport {
     pub saved: Option<Account>,
     pub managed_followed: bool,
     pub managed_pending: bool,
+    /// Shown after the switch, never a reason to refuse it.
+    pub warning: Option<String>,
 }
 
 /// Make `id` the provider's default login.
@@ -23,44 +25,33 @@ pub struct SwitchReport {
 /// harness may have refreshed (rotated) its tokens while it was the default;
 /// the profile must hold the latest grant or the account would be locked out.
 pub fn switch(store: &Store, provider: Provider, id: &str) -> Result<SwitchReport, String> {
-    switch_checked(store, provider, id, None, false)
+    switch_checked(store, provider, id, None)
 }
 
-/// Switch after the caller has stopped Claude and every other credential writer.
-/// The caller must keep them stopped until this function returns.
-pub fn switch_offline_confirmed(
-    store: &Store,
-    provider: Provider,
-    id: &str,
-) -> Result<SwitchReport, String> {
-    switch_checked(store, provider, id, None, true)
-}
-
-/// Claude Code rotates its login in place, so a switch is safe only while no
-/// Claude process runs. On Linux that is detected from `/proc`, so no flag is
-/// needed; `--offline-confirmed` still overrides, and other platforms (no
-/// detection) still require it.
-pub(super) fn require_offline_confirmation(
-    provider: Provider,
-    offline_confirmed: bool,
-) -> Result<(), String> {
-    if provider != Provider::Claude || offline_confirmed {
-        return Ok(());
+/// A warning for the caller to show after a Claude switch: Claude Code keeps
+/// its login in memory and rewrites it, so a running one can undo the switch
+/// (a race on the rotating refresh token). On Linux the running pids are named.
+fn claude_running_warning(provider: Provider) -> Option<String> {
+    if provider != Provider::Claude {
+        return None;
     }
     #[cfg(target_os = "linux")]
     {
-        let pids = running_claude(std::path::Path::new("/proc"))?;
+        // An unreadable process list is unknown, so warn in general terms.
+        let Ok(pids) = running_claude(std::path::Path::new("/proc")) else {
+            return Some("If Claude is running, it may overwrite the new login (race on the refresh token); restart it now".to_owned());
+        };
         if pids.is_empty() {
-            return Ok(());
+            return None;
         }
         let list: Vec<String> = pids.iter().map(u32::to_string).collect();
-        return Err(format!(
-            "Claude is running (pid {}); quit it and keep it stopped until the switch finishes. To skip this check, pass --offline-confirmed",
+        Some(format!(
+            "Claude is running (pid {}). It may overwrite the new login (race on the refresh token); restart it now",
             list.join(", ")
-        ));
+        ))
     }
     #[cfg(not(target_os = "linux"))]
-    Err("stop Claude and all processes that can modify its login, then confirm with --offline-confirmed before switching; keep them stopped until the switch finishes".to_owned())
+    Some("If Claude is running, it may overwrite the new login (race on the refresh token); restart it now".to_owned())
 }
 
 /// PIDs under `proc_root` that run Claude Code. A process counts when its
@@ -108,9 +99,8 @@ pub(super) fn switch_checked(
     provider: Provider,
     id: &str,
     expected_identity: Option<&str>,
-    offline_confirmed: bool,
 ) -> Result<SwitchReport, String> {
-    require_offline_confirmation(provider, offline_confirmed)?;
+    let warning = claude_running_warning(provider);
     #[cfg(target_os = "linux")]
     let _gate = if provider == Provider::Codex {
         Some(super::codex_daemon::switch_lock(store)?)
@@ -166,6 +156,8 @@ pub(super) fn switch_checked(
             }
         }
     }
+    // Nothing changed when the account was already the default.
+    report.warning = warning.filter(|_| !report.already_active);
     Ok(report)
 }
 
@@ -276,6 +268,7 @@ fn switch_locked(
                     saved,
                     managed_followed: false,
                     managed_pending: false,
+                    warning: None,
                 });
             }
         }
@@ -300,13 +293,14 @@ fn switch_locked(
         saved,
         managed_followed: false,
         managed_pending: false,
+        warning: None,
     })
 }
 
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
+    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn setup() -> (Store, Account, Account, Account) {

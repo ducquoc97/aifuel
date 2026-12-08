@@ -86,7 +86,7 @@ Usage: aifuel account COMMAND [PROVIDER] [ARGS]   (PROVIDER: claude|codex|copilo
   codex-daemon             managed Codex sessions on Linux (login ID | serve | status | stop | run)
   repair-claude            recover an interrupted Claude switch (see its --help)
 
-switch: Claude must not run until the switch ends (aifuel checks; --offline-confirmed skips the check).
+switch: never blocked. If Claude is running it may overwrite the new login (race), so aifuel warns; quit Claude first when you can.
 Codex: a running app-server daemon is restarted after the switch; other sessions need a restart.
 Codex login uses a device code, so it works over SSH.
 Aliases: ls, rm, use, mv.
@@ -453,7 +453,7 @@ fn sole_provider(store: &Store) -> Result<Provider, String> {
 }
 
 fn switch_command(args: &[String]) -> Result<u8, String> {
-    let offline_confirmed = args.iter().any(|arg| arg == "--offline-confirmed");
+    // --offline-confirmed is still accepted so old scripts keep working.
     let filtered: Vec<String> = args
         .iter()
         .filter(|arg| *arg != "--offline-confirmed")
@@ -471,7 +471,6 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
                 Some(provider) => provider,
                 None => sole_provider(&store)?,
             };
-            switch::require_offline_confirmation(provider, offline_confirmed)?;
             let (id, identity) = auto::best_other(&store, provider)?;
             (provider, id, identity)
         }
@@ -483,7 +482,7 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
             (account.provider, account.id, account.identity)
         }
     };
-    let report = switch::switch_checked(&store, provider, &id, Some(&identity), offline_confirmed)?;
+    let report = switch::switch_checked(&store, provider, &id, Some(&identity))?;
     if let Some(saved) = &report.saved {
         println!(
             "Saved the current login as {} ({}) before switching",
@@ -504,6 +503,9 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
             report.target.id,
             report.target.label
         );
+    }
+    if let Some(warning) = &report.warning {
+        eprintln!("aifuel: warning: {warning}");
     }
     if report.managed_pending {
         println!("Managed Codex switch is pending; check `aifuel account codex-daemon status`.");

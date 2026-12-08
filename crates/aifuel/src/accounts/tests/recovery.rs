@@ -284,9 +284,9 @@ fn run_rechecks_default_before_installing_profile() {
         .block_on(choose(&store, Provider::Claude, Some(&bob.id)))
         .err()
         .unwrap();
-    assert!(error.contains("stop Claude and all other credential writers"));
-    assert!(error.contains("--offline-confirmed"));
-    assert!(error.contains("until the switch finishes"));
+    assert!(error.contains("quit Claude and all other credential writers"));
+    assert!(error.contains("account switch claude <other>"));
+    assert!(error.contains("until it finishes"));
 }
 
 #[test]
@@ -418,7 +418,6 @@ fn quota_selected_switch_refuses_a_replaced_identity() {
         Provider::Claude,
         &bob.id,
         Some(&bob.identity),
-        true,
     )
     .err()
     .unwrap();
@@ -529,7 +528,7 @@ fn run_accepts_formatting_only_profile_change_before_token_refresh() {
 }
 
 #[test]
-fn claude_switch_boundary_requires_offline_confirmation() {
+fn claude_switch_proceeds_while_claude_runs_and_warns() {
     let store = scratch();
     write_claude_login(&store, "bob", "bob@example.com", "fake-bob");
     let (bob, _) = snapshot_default(&store, Provider::Claude, Some("bob")).unwrap();
@@ -546,13 +545,10 @@ fn claude_switch_boundary_requires_offline_confirmation() {
         }
         std::thread::sleep(Duration::from_millis(10));
     }
-    let error = super::super::switch::switch(&store, Provider::Claude, &bob.id)
-        .err()
-        .unwrap();
+    let report = super::super::switch::switch(&store, Provider::Claude, &bob.id).unwrap();
     running.kill().unwrap();
     running.wait().unwrap();
-    assert!(error.contains("Claude is running"), "{error}");
-    assert_eq!(fs::read(&credentials).unwrap(), before);
-    super::super::switch::switch_offline_confirmed(&store, Provider::Claude, &bob.id).unwrap();
+    // The user chose to switch without being blocked; the race is only warned about.
+    assert!(report.warning.as_deref().is_some_and(|w| w.contains("Claude is running")));
     assert_ne!(fs::read(credentials).unwrap(), before);
 }

@@ -23,6 +23,7 @@ interface SwitchResult {
   managed_pending: boolean;
   live_reload: boolean;
   resume: string;
+  warning?: string | null;
 }
 
 const PROVIDERS = ["claude", "codex", "copilot"] as const;
@@ -91,22 +92,17 @@ export default function Accounts() {
     path: string,
     body: Record<string, unknown>,
     done: (r: never) => string,
-    skipCheck?: string,
   ): Promise<void> => {
     setBusy(true);
     try {
       const r = await apiPost(path, body);
       toast.success(done(r as never));
+      // A running Claude may overwrite a new login; the switch itself is never blocked.
+      const warning = (r as { warning?: string | null }).warning;
+      if (warning) toast.warning(warning);
       await load(true);
     } catch (e) {
-      const message = (e as Error).message;
-      // The server refuses a Claude switch while Claude runs. Skipping that
-      // check is the user's explicit choice, shown with the server's reason.
-      if (skipCheck && message.includes("--offline-confirmed")
-        && window.confirm(`${message}\n\n${skipCheck}`)) {
-        return await mutate(path, { ...body, offline_confirmed: true }, done);
-      }
-      toast.error(message);
+      toast.error((e as Error).message);
     } finally {
       setBusy(false);
     }
@@ -124,9 +120,6 @@ export default function Accounts() {
         : r.live_reload
         ? `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Running sessions pick it up on their next request.`
         : `Default ${PROVIDER_TITLE[a.provider]} login is now ${r.label}. Restart running sessions and continue with: ${r.resume}`,
-      a.provider === "claude"
-        ? `Switch to ${a.label} anyway? Only do this if Claude and every other process that writes its login is stopped.`
-        : undefined,
     );
   };
 

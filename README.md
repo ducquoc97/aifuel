@@ -41,7 +41,7 @@ To install the published release without cloning, run `cargo install aifuel --lo
 
 Options, exit codes, auto routing, MCP config and webhooks are in [docs/usage.md](docs/usage.md).
 
-Before switching a Claude account, stop Claude Code and every other process that can modify its login. Keep them stopped until the switch finishes, and pass `--offline-confirmed`. AI Fuel cannot verify that those processes have stopped. Automatic Claude account switching is disabled; Codex and Copilot automatic switching remains available.
+A Claude switch is never blocked; if Claude Code is running, AI Fuel warns afterwards that it may overwrite the new login, so quit it first when you can. Automatic Claude account switching is disabled; Codex and Copilot automatic switching remains available.
 
 ## What it tracks
 

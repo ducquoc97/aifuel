@@ -304,7 +304,7 @@ async fn claude_expired_session_shows_cached_usage_with_its_age() {
         usage
             .detail
             .as_deref()
-            .is_some_and(|d| d.starts_with("Cached 5m ago") && d.contains("session expired"))
+            .is_some_and(|d| d.starts_with("Cached 5m ago") && d.contains("token expired"))
     );
     assert_eq!(usage.windows.len(), 2);
     assert_eq!(hits.load(Ordering::SeqCst), 0);

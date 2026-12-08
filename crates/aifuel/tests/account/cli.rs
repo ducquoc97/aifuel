@@ -649,7 +649,7 @@ fn switch_refuses_profile_with_different_identity_and_preserves_default() {
 #[path = "repair.rs"]
 mod repair;
 
-/// A live process whose command name is `claude`, so the switch guard sees it.
+/// A live process whose command name is `claude`, so the switch warning sees it.
 struct FakeClaude(std::process::Child, std::path::PathBuf);
 
 impl FakeClaude {
@@ -678,7 +678,7 @@ impl Drop for FakeClaude {
 }
 
 #[test]
-fn claude_switch_refuses_while_claude_runs_unless_confirmed() {
+fn claude_switch_is_not_blocked_by_a_running_claude_but_warns() {
     let directory = TestDirectory::new("account-cli-offline-switch");
     let home = directory.path();
     sign_in(home, "ub", "bob@example.com");
@@ -686,16 +686,9 @@ fn claude_switch_refuses_while_claude_runs_unless_confirmed() {
     sign_in(home, "ua", "ann@example.com");
     let credentials = home.join(".claude/.credentials.json");
     let before = fs::read(&credentials).unwrap();
-    let running = FakeClaude::start(directory.path());
+    let _running = FakeClaude::start(directory.path());
     let output = run(home, &["account", "switch", "claude", "bob"]);
-    assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("Claude is running"));
-    assert_eq!(fs::read(&credentials).unwrap(), before);
-    drop(running);
-    // A real Claude on this machine would still block a flagless switch.
-    aifuel(
-        home,
-        &["account", "switch", "claude", "bob", "--offline-confirmed"],
-    );
+    assert!(output.status.success());
+    assert!(String::from_utf8_lossy(&output.stderr).contains("warning: Claude is running"));
     assert_ne!(fs::read(&credentials).unwrap(), before);
 }

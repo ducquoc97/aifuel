@@ -84,6 +84,8 @@ pub async fn collect_views(
                     usage
                 }
             };
+            let mut usage = usage;
+            localize_hint(&mut usage, &account.id, is_active);
             let now = chrono::Utc::now().timestamp();
             let (usage, stale) = if usage.status == ProviderStatus::Ok {
                 // Cached readings are not live; only live ones are remembered.
@@ -262,10 +264,24 @@ fn store_usage(key: CacheKey, usage: &ProviderUsage, generation: u64) {
     }
 }
 
-/// Only an expired session makes a reading stale. A rate-limited reading is
+/// The provider cannot know which account it read. A saved account that is
+/// not the default is renewed with `account run`; the default with plain `claude`.
+fn localize_hint(usage: &mut ProviderUsage, id: &str, active: bool) {
+    const PLAIN: &str = "run `claude` once to renew";
+    if active {
+        return;
+    }
+    if let Some(detail) = usage.detail.as_mut()
+        && detail.contains(PLAIN)
+    {
+        *detail = detail.replace(PLAIN, &format!("run `aifuel account run {id} -- claude` once to renew"));
+    }
+}
+
+/// Only an expired token makes a reading stale. A rate-limited reading is
 /// still the newest number Anthropic gave, so it keeps counting for `--best`.
 fn is_stale(detail: Option<&str>) -> bool {
-    detail.is_some_and(|detail| detail.contains("session expired"))
+    detail.is_some_and(|detail| detail.contains("token expired"))
 }
 
 /// Remaining percent of the tightest window and when that window resets.
@@ -357,7 +373,7 @@ mod tests {
             .find(|(account, _, _, _)| account.id == "second")
             .unwrap();
         assert!(active);
-        super::super::switch::switch_checked(&store, Provider::Claude, "first", None, true)
+        super::super::switch::switch_checked(&store, Provider::Claude, "first", None)
             .unwrap();
         assert!(matching_identity(&home.join(".claude.json"), "second").is_none());
 
@@ -582,12 +598,24 @@ mod tests {
 
 #[cfg(test)]
 mod stale_tests {
-    use super::is_stale;
+    use super::{is_stale, localize_hint};
+    use aifuel_core::{ProviderKey, ProviderUsage};
+
+    #[test]
+    fn a_saved_account_gets_its_own_renew_command() {
+        let error = || ProviderUsage::error(ProviderKey::Claude, "Claude token expired - run `claude` once to renew, no re-login needed");
+        let mut other = error();
+        localize_hint(&mut other, "mxm", false);
+        assert!(other.detail.unwrap().contains("`aifuel account run mxm -- claude`"));
+        let mut default = error();
+        localize_hint(&mut default, "mavos", true);
+        assert!(default.detail.unwrap().contains("run `claude` once"));
+    }
 
     #[test]
     fn only_an_expired_session_is_stale() {
         assert!(is_stale(Some(
-            "Cached 5m ago \u{b7} session expired, run `claude` to refresh"
+            "Cached 5m ago \u{b7} token expired, run `claude` once to renew"
         )));
         assert!(!is_stale(Some(
             "Cached 5m ago \u{b7} rate limited, retrying in 2m"
