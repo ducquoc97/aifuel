@@ -90,10 +90,7 @@ pub async fn collect_views(
                 if usage.detail.is_none() {
                     last_usage::save(&config_dir, &account.identity, &usage, now);
                 }
-                let stale = usage
-                    .detail
-                    .as_deref()
-                    .is_some_and(|d| d.starts_with("Cached "));
+                let stale = is_stale(usage.detail.as_deref());
                 (usage, stale)
             } else {
                 match last_usage::stand_in(&config_dir, &account.identity, &usage, now) {
@@ -263,6 +260,12 @@ fn store_usage(key: CacheKey, usage: &ProviderUsage, generation: u64) {
         });
         cache.insert(key, (Instant::now(), usage.clone()));
     }
+}
+
+/// Only an expired session makes a reading stale. A rate-limited reading is
+/// still the newest number Anthropic gave, so it keeps counting for `--best`.
+fn is_stale(detail: Option<&str>) -> bool {
+    detail.is_some_and(|detail| detail.contains("session expired"))
 }
 
 /// Remaining percent of the tightest window and when that window resets.
@@ -574,5 +577,21 @@ mod tests {
         assert!(error.contains("in progress"));
         drop(lock);
         let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod stale_tests {
+    use super::is_stale;
+
+    #[test]
+    fn only_an_expired_session_is_stale() {
+        assert!(is_stale(Some(
+            "Cached 5m ago \u{b7} session expired, run `claude` to refresh"
+        )));
+        assert!(!is_stale(Some(
+            "Cached 5m ago \u{b7} rate limited, retrying in 2m"
+        )));
+        assert!(!is_stale(None));
     }
 }

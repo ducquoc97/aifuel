@@ -91,13 +91,16 @@ fn is_claude(process: &std::path::Path) -> bool {
     let Ok(cmdline) = fs::read(process.join("cmdline")) else {
         return false;
     };
-    let mut args = cmdline
+    let args: Vec<_> = cmdline
         .split(|byte| *byte == 0)
-        .map(String::from_utf8_lossy);
+        .map(String::from_utf8_lossy)
+        .collect();
     let base = |arg: &str| arg.rsplit('/').next().unwrap_or(arg).to_owned();
-    args.next()
-        .is_some_and(|program| name_is_claude(&base(&program)))
-        || args.any(|arg| arg.contains("@anthropic-ai/claude-code") && arg.ends_with("cli.js"))
+    // `claude`, or an npm launch such as `node /usr/local/bin/claude`.
+    args.iter().take(2).any(|arg| name_is_claude(&base(arg)))
+        || args
+            .iter()
+            .any(|arg| arg.contains("@anthropic-ai/claude-code") && arg.ends_with("cli.js"))
 }
 
 pub(super) fn switch_checked(
@@ -354,6 +357,7 @@ mod tests {
                 "node\0/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js\0",
             ),
             ("15", "node\n", "node\0server.js\0"),
+            ("16", "node\n", "node\0/usr/local/bin/claude\0--resume\0"),
         ];
         for (pid, comm, cmdline) in cases {
             fs::create_dir_all(proc.join(pid)).unwrap();
@@ -361,7 +365,7 @@ mod tests {
             fs::write(proc.join(pid).join("cmdline"), cmdline).unwrap();
         }
         fs::create_dir_all(proc.join("self")).unwrap();
-        assert_eq!(running_claude(&proc).unwrap(), vec![11, 13, 14]);
+        assert_eq!(running_claude(&proc).unwrap(), vec![11, 13, 14, 16]);
         // An unreadable process list is unknown, not "nothing running".
         assert!(running_claude(&proc.join("missing")).is_err());
         fs::remove_dir_all(&proc).unwrap();
