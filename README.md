@@ -23,6 +23,10 @@ Screenshots use invented demo data. Regenerate them with `pnpm -C ui install && 
 
 Set `BIN_DIR=/usr/local/bin` (or `-BinDir` on Windows) to change the target. The installers need Rust and Cargo. The installed command has no runtime requirement. You can also run `cargo build --release -p aifuel`.
 
+Builds in several git worktrees can share compiled crates through `sccache`: `cargo install sccache --locked`, then `. scripts/cargo-env.sh` in your shell (the installer does this itself). The UI bundle is cached in `~/.cache/aifuel-build` by the build script, so a new worktree does not run pnpm again.
+
+Maintainers: `scripts/release.sh prepare X.Y.Z` bumps the version and opens the PR; after it merges, `scripts/release.sh tag X.Y.Z --push` tags `origin/main` and starts the Release workflow. Without `--push` it only creates the tag locally.
+
 To install the published release without cloning, run `cargo install aifuel --locked`. It needs Rust 1.88 or newer.
 
 ## Commands
