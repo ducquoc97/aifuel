@@ -49,13 +49,13 @@ pub(super) fn require_offline_confirmation(
     }
     #[cfg(target_os = "linux")]
     {
-        let pids = running_claude(std::path::Path::new("/proc"));
+        let pids = running_claude(std::path::Path::new("/proc"))?;
         if pids.is_empty() {
             return Ok(());
         }
         let list: Vec<String> = pids.iter().map(u32::to_string).collect();
         return Err(format!(
-            "Claude is running (pid {}); quit it, then switch again. To skip this check, pass --offline-confirmed",
+            "Claude is running (pid {}); quit it and keep it stopped until the switch finishes. To skip this check, pass --offline-confirmed",
             list.join(", ")
         ));
     }
@@ -63,22 +63,41 @@ pub(super) fn require_offline_confirmation(
     Err("stop Claude and all processes that can modify its login, then confirm with --offline-confirmed before switching; keep them stopped until the switch finishes".to_owned())
 }
 
-/// PIDs under `proc_root` whose command name is `claude`.
+/// PIDs under `proc_root` that run Claude Code. A process counts when its
+/// command name, program path, or Node script is Claude's: native installs
+/// are `claude`, Nix wraps it as `.claude-wrapped`, npm runs it under `node`.
+/// Errors when the process list cannot be read, because then nothing is known.
 #[cfg(target_os = "linux")]
-pub(super) fn running_claude(proc_root: &std::path::Path) -> Vec<u32> {
-    let Ok(entries) = fs::read_dir(proc_root) else {
-        return Vec::new();
-    };
+pub(super) fn running_claude(proc_root: &std::path::Path) -> Result<Vec<u32>, String> {
+    let entries = fs::read_dir(proc_root)
+        .map_err(|error| format!("could not check for a running Claude ({error}); pass --offline-confirmed after stopping it"))?;
     let mut pids: Vec<u32> = entries
         .flatten()
         .filter_map(|entry| {
             let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
-            let comm = fs::read_to_string(entry.path().join("comm")).ok()?;
-            (comm.trim() == "claude").then_some(pid)
+            is_claude(&entry.path()).then_some(pid)
         })
         .collect();
     pids.sort_unstable();
-    pids
+    Ok(pids)
+}
+
+#[cfg(target_os = "linux")]
+fn is_claude(process: &std::path::Path) -> bool {
+    let name_is_claude = |name: &str| matches!(name, "claude" | ".claude-wrapped");
+    if fs::read_to_string(process.join("comm")).is_ok_and(|comm| name_is_claude(comm.trim())) {
+        return true;
+    }
+    let Ok(cmdline) = fs::read(process.join("cmdline")) else {
+        return false;
+    };
+    let mut args = cmdline
+        .split(|byte| *byte == 0)
+        .map(String::from_utf8_lossy);
+    let base = |arg: &str| arg.rsplit('/').next().unwrap_or(arg).to_owned();
+    args.next()
+        .is_some_and(|program| name_is_claude(&base(&program)))
+        || args.any(|arg| arg.contains("@anthropic-ai/claude-code") && arg.ends_with("cli.js"))
 }
 
 pub(super) fn switch_checked(
@@ -284,7 +303,7 @@ fn switch_locked(
 #[cfg(all(test, target_os = "linux"))]
 mod tests {
     use super::*;
-    use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
+    use base64::{engine::general_purpose::URL_SAFE_NO_PAD, Engine};
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     fn setup() -> (Store, Account, Account, Account) {
@@ -319,15 +338,32 @@ mod tests {
     }
 
     #[test]
-    fn running_claude_lists_only_claude_processes() {
+    fn running_claude_finds_native_nix_and_npm_installs_only() {
         let proc = std::env::temp_dir().join(format!("aifuel-proc-{}", std::process::id()));
-        for (pid, comm) in [("11", "claude\n"), ("12", "zsh\n"), ("13", "claude\n")] {
+        let cases = [
+            ("11", "claude\n", "claude\0"),
+            ("12", "zsh\n", "zsh\0"),
+            (
+                "13",
+                ".claude-wrapped\n",
+                "/nix/store/x/bin/.claude-wrapped\0",
+            ),
+            (
+                "14",
+                "node\n",
+                "node\0/usr/lib/node_modules/@anthropic-ai/claude-code/cli.js\0",
+            ),
+            ("15", "node\n", "node\0server.js\0"),
+        ];
+        for (pid, comm, cmdline) in cases {
             fs::create_dir_all(proc.join(pid)).unwrap();
             fs::write(proc.join(pid).join("comm"), comm).unwrap();
+            fs::write(proc.join(pid).join("cmdline"), cmdline).unwrap();
         }
         fs::create_dir_all(proc.join("self")).unwrap();
-        assert_eq!(running_claude(&proc), vec![11, 13]);
-        assert!(running_claude(&proc.join("missing")).is_empty());
+        assert_eq!(running_claude(&proc).unwrap(), vec![11, 13, 14]);
+        // An unreadable process list is unknown, not "nothing running".
+        assert!(running_claude(&proc.join("missing")).is_err());
         fs::remove_dir_all(&proc).unwrap();
     }
 

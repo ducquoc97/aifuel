@@ -86,7 +86,7 @@ Usage: aifuel account COMMAND [PROVIDER] [ARGS]   (PROVIDER: claude|codex|copilo
   codex-daemon             managed Codex sessions on Linux (login ID | serve | status | stop | run)
   repair-claude            recover an interrupted Claude switch (see its --help)
 
-switch: Claude must not be running (aifuel checks; --offline-confirmed skips the check).
+switch: Claude must not run until the switch ends (aifuel checks; --offline-confirmed skips the check).
 Codex: a running app-server daemon is restarted after the switch; other sessions need a restart.
 Codex login uses a device code, so it works over SSH.
 Aliases: ls, rm, use, mv.
