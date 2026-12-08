@@ -9,6 +9,7 @@ pub mod cli;
 mod codex_daemon;
 mod copilot;
 mod fsutil;
+mod last_usage;
 mod ops;
 pub mod quota;
 mod resolve;

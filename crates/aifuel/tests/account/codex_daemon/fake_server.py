@@ -3,12 +3,14 @@ import os, sys, socket, signal
 args = sys.argv[1:]
 if args == ['--version']:
  print('codex-cli 0.174.0'); sys.exit(0)
-if args[-1:] == ['login']:
+if args[-2:] == ['login', '--device-auth']:
  account = open(os.path.join(os.environ['HOME'], 'next-account')).read().strip()
  import json
  with open(os.path.join(os.environ['CODEX_HOME'], 'auth.json'), 'w') as f:
   json.dump({'tokens':{'account_id':account,'access_token':'fresh-'+account,'refresh_token':'fresh-refresh-'+account}}, f)
  sys.exit(0)
+if args[:2] == ['app-server', 'daemon']:
+ sys.exit(1)
 if args[:1] == ['app-server']:
  if os.path.exists(os.path.join(os.environ['HOME'], 'hang-a-start')) and __import__('json').load(open(os.path.join(os.environ['CODEX_HOME'],'auth.json')))['tokens']['account_id'] == 'a':
   import ctypes, time

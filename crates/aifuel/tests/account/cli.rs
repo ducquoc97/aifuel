@@ -649,8 +649,36 @@ fn switch_refuses_profile_with_different_identity_and_preserves_default() {
 #[path = "repair.rs"]
 mod repair;
 
+/// A live process whose command name is `claude`, so the switch guard sees it.
+struct FakeClaude(std::process::Child, std::path::PathBuf);
+
+impl FakeClaude {
+    fn start(dir: &std::path::Path) -> Self {
+        let bin = dir.join("claude");
+        std::fs::copy("/bin/sleep", &bin).unwrap();
+        let child = std::process::Command::new(&bin).arg("60").spawn().unwrap();
+        // comm appears once exec has finished
+        for _ in 0..200 {
+            let comm = std::fs::read_to_string(format!("/proc/{}/comm", child.id()));
+            if comm.is_ok_and(|c| c.trim() == "claude") {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        Self(child, bin)
+    }
+}
+
+impl Drop for FakeClaude {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+        let _ = std::fs::remove_file(&self.1);
+    }
+}
+
 #[test]
-fn claude_switch_requires_offline_confirmation_before_writing() {
+fn claude_switch_refuses_while_claude_runs_unless_confirmed() {
     let directory = TestDirectory::new("account-cli-offline-switch");
     let home = directory.path();
     sign_in(home, "ub", "bob@example.com");
@@ -658,10 +686,13 @@ fn claude_switch_requires_offline_confirmation_before_writing() {
     sign_in(home, "ua", "ann@example.com");
     let credentials = home.join(".claude/.credentials.json");
     let before = fs::read(&credentials).unwrap();
+    let running = FakeClaude::start(directory.path());
     let output = run(home, &["account", "switch", "claude", "bob"]);
     assert!(!output.status.success());
-    assert!(String::from_utf8_lossy(&output.stderr).contains("--offline-confirmed"));
+    assert!(String::from_utf8_lossy(&output.stderr).contains("Claude is running"));
     assert_eq!(fs::read(&credentials).unwrap(), before);
+    drop(running);
+    // A real Claude on this machine would still block a flagless switch.
     aifuel(
         home,
         &["account", "switch", "claude", "bob", "--offline-confirmed"],

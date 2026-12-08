@@ -185,7 +185,12 @@ fn login(store: &Store, id: &str) -> Result<u8, String> {
         }
     }
     let status = Command::new(binary()?)
-        .args(["-c", "cli_auth_credentials_store=\"file\"", "login"])
+        .args([
+            "-c",
+            "cli_auth_credentials_store=\"file\"",
+            "login",
+            "--device-auth",
+        ])
         .env_remove("CODEX_ACCESS_TOKEN")
         .env_remove("CODEX_API_KEY")
         .env_remove("OPENAI_API_KEY")

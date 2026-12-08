@@ -170,9 +170,13 @@ fn rename_moves_the_profile_keeps_the_login_and_refuses_clashes() {
 
 #[test]
 fn bare_account_prints_help_with_list_first_instead_of_listing() {
-    let usage: Vec<&str> = super::super::cli::HELP.lines().take(2).collect();
-    assert_eq!(usage[0], "Usage: aifuel account list [--json]");
-    assert!(usage[1].contains("account current"));
+    let commands: Vec<&str> = super::super::cli::HELP
+        .lines()
+        .filter(|line| line.starts_with("  "))
+        .collect();
+    assert!(commands[0].trim_start().starts_with("list "));
+    assert!(commands[1].trim_start().starts_with("current "));
+    assert!(super::super::cli::HELP.lines().count() <= 30, "help must stay short");
     assert!(super::super::cli::HELP.contains("Examples:"));
     // No store or network access: help works with no HOME or config at all.
     assert_eq!(super::super::cli::run(&[]), Ok(0));
@@ -532,10 +536,22 @@ fn claude_switch_boundary_requires_offline_confirmation() {
     write_claude_login(&store, "ann", "ann@example.com", "fake-ann");
     let credentials = store.home().join(".claude/.credentials.json");
     let before = fs::read(&credentials).unwrap();
+    let bin = store.home().join("claude");
+    fs::copy("/bin/sleep", &bin).unwrap();
+    let mut running = std::process::Command::new(&bin).arg("60").spawn().unwrap();
+    for _ in 0..200 {
+        let comm = fs::read_to_string(format!("/proc/{}/comm", running.id()));
+        if comm.is_ok_and(|c| c.trim() == "claude") {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let error = super::super::switch::switch(&store, Provider::Claude, &bob.id)
         .err()
         .unwrap();
-    assert!(error.contains("--offline-confirmed"));
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(error.contains("Claude is running"), "{error}");
     assert_eq!(fs::read(&credentials).unwrap(), before);
     super::super::switch::switch_offline_confirmed(&store, Provider::Claude, &bob.id).unwrap();
     assert_ne!(fs::read(credentials).unwrap(), before);

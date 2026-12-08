@@ -1,6 +1,7 @@
 //! Per-account quota: reuses the provider collectors against each account's
 //! own credential file, plus the pure best-account choice.
 
+use super::last_usage;
 use super::spec::{Layout, Provider};
 use super::store::{Account, Store};
 use aifuel_core::{ProviderKey, ProviderStatus, ProviderUsage, QuotaWindow};
@@ -33,6 +34,8 @@ pub struct AccountView {
     pub active: bool,
     pub plan: Option<String>,
     pub ok: bool,
+    /// The numbers are the last live reading, not current ones.
+    pub stale: bool,
     pub detail: Option<String>,
     pub windows: Vec<QuotaWindow>,
 }
@@ -40,7 +43,7 @@ pub struct AccountView {
 impl AccountView {
     /// `(headroom, resets_at)` of the tightest usable window, when ok.
     pub fn headroom(&self) -> Option<(f64, Option<f64>)> {
-        if !self.ok {
+        if !self.ok || self.stale {
             return None;
         }
         tightest(&self.windows)
@@ -60,6 +63,7 @@ pub async fn collect_views(
     let mut tasks = tokio::task::JoinSet::new();
     for (account, is_active, layout, claude) in inputs {
         let monitoring = Arc::clone(&monitoring);
+        let config_dir = store.config_dir.clone();
         tasks.spawn(async move {
             let key = cache_key(&account, &claude);
             let usage = match cached_usage(&key, cached) {
@@ -80,7 +84,21 @@ pub async fn collect_views(
                     usage
                 }
             };
-            view(&account, is_active, usage)
+            let now = chrono::Utc::now().timestamp();
+            let (usage, stale) = if usage.status == ProviderStatus::Ok {
+                // Cached readings are not live; only live ones are remembered.
+                if usage.detail.is_none() {
+                    last_usage::save(&config_dir, &account.identity, &usage, now);
+                }
+                let stale = is_stale(usage.detail.as_deref());
+                (usage, stale)
+            } else {
+                match last_usage::stand_in(&config_dir, &account.identity, &usage, now) {
+                    Some(saved) => (saved, true),
+                    None => (usage, false),
+                }
+            };
+            view(&account, is_active, usage, stale)
         });
     }
     let mut views = Vec::new();
@@ -199,7 +217,7 @@ pub fn monitoring(store: &Store) -> Result<ProviderMonitoring, String> {
     ProviderMonitoring::new(store.home(), CollectionConfig::from_environment())
 }
 
-fn view(account: &Account, active: bool, usage: ProviderUsage) -> AccountView {
+fn view(account: &Account, active: bool, usage: ProviderUsage, stale: bool) -> AccountView {
     AccountView {
         provider: account.provider,
         id: account.id.clone(),
@@ -208,6 +226,7 @@ fn view(account: &Account, active: bool, usage: ProviderUsage) -> AccountView {
         active,
         plan: usage.plan,
         ok: usage.status == ProviderStatus::Ok,
+        stale,
         detail: usage.detail,
         windows: usage.windows,
     }
@@ -241,6 +260,12 @@ fn store_usage(key: CacheKey, usage: &ProviderUsage, generation: u64) {
         });
         cache.insert(key, (Instant::now(), usage.clone()));
     }
+}
+
+/// Only an expired session makes a reading stale. A rate-limited reading is
+/// still the newest number Anthropic gave, so it keeps counting for `--best`.
+fn is_stale(detail: Option<&str>) -> bool {
+    detail.is_some_and(|detail| detail.contains("session expired"))
 }
 
 /// Remaining percent of the tightest window and when that window resets.
@@ -414,7 +439,7 @@ mod tests {
             identity: "private-identity".into(),
         };
         let usage = ProviderUsage::error(ProviderKey::Claude, "offline");
-        let encoded = serde_json::to_string(&view(&account, false, usage)).unwrap();
+        let encoded = serde_json::to_string(&view(&account, false, usage, false)).unwrap();
         assert!(!encoded.contains("private-identity"));
         assert!(!encoded.contains("identity"));
     }
@@ -492,11 +517,9 @@ mod tests {
         )
         .unwrap();
         let (inputs, _) = capture_inputs(&store, None).unwrap();
-        assert!(
-            inputs
-                .iter()
-                .any(|(account, _, _, _)| account.provider == Provider::Codex)
-        );
+        assert!(inputs
+            .iter()
+            .any(|(account, _, _, _)| account.provider == Provider::Codex));
         assert!(inputs.iter().any(
             |(account, _, _, claude)| account.provider == Provider::Claude
                 && matches!(claude, Some((Ok(_), _)))
@@ -554,5 +577,21 @@ mod tests {
         assert!(error.contains("in progress"));
         drop(lock);
         let _ = std::fs::remove_dir_all(root);
+    }
+}
+
+#[cfg(test)]
+mod stale_tests {
+    use super::is_stale;
+
+    #[test]
+    fn only_an_expired_session_is_stale() {
+        assert!(is_stale(Some(
+            "Cached 5m ago \u{b7} session expired, run `claude` to refresh"
+        )));
+        assert!(!is_stale(Some(
+            "Cached 5m ago \u{b7} rate limited, retrying in 2m"
+        )));
+        assert!(!is_stale(None));
     }
 }

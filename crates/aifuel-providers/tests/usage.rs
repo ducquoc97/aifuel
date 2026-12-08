@@ -280,6 +280,55 @@ async fn claude_rate_limit_falls_back_to_claude_codes_cached_usage() {
     assert_eq!(hits.load(Ordering::SeqCst), 1);
 }
 
+// An expired token cannot be renewed safely from here, so the freshest honest
+// number is what Claude Code last cached. It shows with its age, and aifuel
+// makes no call to Anthropic.
+#[tokio::test]
+async fn claude_expired_session_shows_cached_usage_with_its_age() {
+    let now = unix_now();
+    let home = claude_home(Some(cached_config("acct-1", [now + 3600.0, now + 3600.0])));
+    fs::write(
+        home.path.join(".claude/.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"test-token","expiresAt":1600000000000}}"#,
+    )
+    .expect("expired credentials should exist");
+    let (endpoint, hits) = start_scripted_server(vec![]);
+    let monitoring = claude_monitoring(&home, endpoint, Duration::from_secs(60));
+
+    let usage = monitoring
+        .collect_claude_at(&home.path.join(".claude/.credentials.json"))
+        .await;
+
+    assert_eq!(usage.status, ProviderStatus::Ok);
+    assert!(
+        usage
+            .detail
+            .as_deref()
+            .is_some_and(|d| d.starts_with("Cached 5m ago") && d.contains("session expired"))
+    );
+    assert_eq!(usage.windows.len(), 2);
+    assert_eq!(hits.load(Ordering::SeqCst), 0);
+}
+
+#[tokio::test]
+async fn claude_expired_session_without_cache_asks_for_login() {
+    let home = claude_home(None);
+    fs::write(
+        home.path.join(".claude/.credentials.json"),
+        r#"{"claudeAiOauth":{"accessToken":"test-token","expiresAt":1600000000000}}"#,
+    )
+    .expect("expired credentials should exist");
+    let (endpoint, _) = start_scripted_server(vec![]);
+    let monitoring = claude_monitoring(&home, endpoint, Duration::from_secs(60));
+
+    let usage = monitoring
+        .collect_claude_at(&home.path.join(".claude/.credentials.json"))
+        .await;
+
+    assert_eq!(usage.status, ProviderStatus::Error);
+    assert!(usage.detail.as_deref().is_some_and(|d| d.contains("run `claude`")));
+}
+
 #[tokio::test]
 async fn claude_rate_limit_ignores_another_accounts_cached_usage() {
     let now = unix_now();
