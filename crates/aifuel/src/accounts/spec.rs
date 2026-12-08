@@ -115,7 +115,7 @@ static CODEX: Spec = Spec {
     provider: Provider::Codex,
     name: "Codex CLI",
     env_var: "CODEX_HOME",
-    login_command: &["codex", "login"],
+    login_command: &["codex", "login", "--device-auth"],
     live_reload: false,
     resume_args: |id| vec!["resume".to_owned(), id.unwrap_or("--last").to_owned()],
     // From `codex --help` (0.174).

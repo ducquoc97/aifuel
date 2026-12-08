@@ -19,7 +19,7 @@ import os, sys, json, time
 args = sys.argv[1:]
 if args == ['--version']:
  print('codex-cli 0.174.0'); sys.exit(0)
-if args[-1:] == ['login']:
+if args[-2:] == ['login', '--device-auth']:
  with open(os.path.join(os.environ['CODEX_HOME'], 'auth.json'), 'w') as f:
   json.dump({'tokens':{'account_id':'a','access_token':'fake','refresh_token':'fake'}}, f)
  sys.exit(0)

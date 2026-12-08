@@ -46,14 +46,14 @@ fn main() {
                 );
             }
         }
-    } else {
+    } else if !restore_cached_dist(&ui) {
         let built = Command::new("pnpm")
             .args(["install", "--frozen-lockfile"])
             .current_dir(&ui)
             .status()
             .and_then(|_| Command::new("pnpm").args(["build"]).current_dir(&ui).status());
         match built {
-            Ok(status) if status.success() && dist_index.exists() => {}
+            Ok(status) if status.success() && dist_index.exists() => store_cached_dist(&ui),
             _ => panic!(
                 "ui/dist is missing and could not be built automatically. \
                  Install Node and pnpm, then run `cd ui && pnpm install && pnpm build`."
@@ -62,6 +62,59 @@ fn main() {
     }
 
     sync_bundle(&ui.join("dist"), &bundle);
+}
+
+/// Where built bundles are shared between worktrees, keyed by a hash of the
+/// UI inputs. `AIFUEL_BUILD_CACHE` overrides the default under the user cache dir.
+fn cache_entry(ui: &Path) -> Option<PathBuf> {
+    let root = std::env::var_os("AIFUEL_BUILD_CACHE")
+        .map(PathBuf::from)
+        .or_else(|| {
+            std::env::var_os("XDG_CACHE_HOME")
+                .map(PathBuf::from)
+                .or_else(|| std::env::var_os("HOME").map(|home| Path::new(&home).join(".cache")))
+                .map(|cache| cache.join("aifuel-build"))
+        })?;
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    for name in ["src", "public", "index.html", "package.json", "pnpm-lock.yaml", "vite.config.ts", "tsconfig.json"] {
+        hash_tree(&ui.join(name), name, &mut hasher);
+    }
+    Some(root.join("ui-dist").join(format!("{:016x}", std::hash::Hasher::finish(&hasher))))
+}
+
+fn hash_tree(path: &Path, name: &str, hasher: &mut impl std::hash::Hasher) {
+    use std::hash::Hash;
+    if path.is_dir() {
+        let mut entries: Vec<_> = std::fs::read_dir(path)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let child = format!("{name}/{}", entry.file_name().to_string_lossy());
+            hash_tree(&entry.path(), &child, hasher);
+        }
+    } else if let Ok(bytes) = std::fs::read(path) {
+        name.hash(hasher);
+        bytes.hash(hasher);
+    }
+}
+
+/// Copies a cached bundle into ui/dist; false when there is none.
+fn restore_cached_dist(ui: &Path) -> bool {
+    let Some(entry) = cache_entry(ui) else { return false };
+    entry.join("index.html").exists() && copy_dir(&entry, &ui.join("dist")).is_ok()
+}
+
+/// Saves ui/dist to the cache. Written to a temp dir and renamed, so parallel
+/// builds never see a half-written entry; a lost race just keeps the winner.
+fn store_cached_dist(ui: &Path) {
+    let Some(entry) = cache_entry(ui) else { return };
+    let temp = entry.with_extension(format!("tmp{}", std::process::id()));
+    if copy_dir(&ui.join("dist"), &temp).is_err() || std::fs::rename(&temp, &entry).is_err() {
+        let _ = std::fs::remove_dir_all(&temp);
+    }
 }
 
 /// Replaces the crate's copy of the built bundle with ui/dist.

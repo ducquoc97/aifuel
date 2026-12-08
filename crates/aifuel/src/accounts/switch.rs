@@ -36,14 +36,49 @@ pub fn switch_offline_confirmed(
     switch_checked(store, provider, id, None, true)
 }
 
+/// Claude Code rotates its login in place, so a switch is safe only while no
+/// Claude process runs. On Linux that is detected from `/proc`, so no flag is
+/// needed; `--offline-confirmed` still overrides, and other platforms (no
+/// detection) still require it.
 pub(super) fn require_offline_confirmation(
     provider: Provider,
     offline_confirmed: bool,
 ) -> Result<(), String> {
-    if provider == Provider::Claude && !offline_confirmed {
-        return Err("stop Claude and all processes that can modify its login, then confirm with --offline-confirmed before switching; keep them stopped until the switch finishes".to_owned());
+    if provider != Provider::Claude || offline_confirmed {
+        return Ok(());
     }
-    Ok(())
+    #[cfg(target_os = "linux")]
+    {
+        let pids = running_claude(std::path::Path::new("/proc"));
+        if pids.is_empty() {
+            return Ok(());
+        }
+        let list: Vec<String> = pids.iter().map(u32::to_string).collect();
+        return Err(format!(
+            "Claude is running (pid {}); quit it, then switch again. To skip this check, pass --offline-confirmed",
+            list.join(", ")
+        ));
+    }
+    #[cfg(not(target_os = "linux"))]
+    Err("stop Claude and all processes that can modify its login, then confirm with --offline-confirmed before switching; keep them stopped until the switch finishes".to_owned())
+}
+
+/// PIDs under `proc_root` whose command name is `claude`.
+#[cfg(target_os = "linux")]
+pub(super) fn running_claude(proc_root: &std::path::Path) -> Vec<u32> {
+    let Ok(entries) = fs::read_dir(proc_root) else {
+        return Vec::new();
+    };
+    let mut pids: Vec<u32> = entries
+        .flatten()
+        .filter_map(|entry| {
+            let pid: u32 = entry.file_name().to_str()?.parse().ok()?;
+            let comm = fs::read_to_string(entry.path().join("comm")).ok()?;
+            (comm.trim() == "claude").then_some(pid)
+        })
+        .collect();
+    pids.sort_unstable();
+    pids
 }
 
 pub(super) fn switch_checked(
@@ -281,6 +316,19 @@ mod tests {
         }
         let [previous, failed, newer]: [Account; 3] = accounts.try_into().ok().unwrap();
         (store, previous, failed, newer)
+    }
+
+    #[test]
+    fn running_claude_lists_only_claude_processes() {
+        let proc = std::env::temp_dir().join(format!("aifuel-proc-{}", std::process::id()));
+        for (pid, comm) in [("11", "claude\n"), ("12", "zsh\n"), ("13", "claude\n")] {
+            fs::create_dir_all(proc.join(pid)).unwrap();
+            fs::write(proc.join(pid).join("comm"), comm).unwrap();
+        }
+        fs::create_dir_all(proc.join("self")).unwrap();
+        assert_eq!(running_claude(&proc), vec![11, 13]);
+        assert!(running_claude(&proc.join("missing")).is_empty());
+        fs::remove_dir_all(&proc).unwrap();
     }
 
     #[test]

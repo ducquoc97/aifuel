@@ -211,6 +211,7 @@ fn view(id: &str, active: bool, ok: bool, windows: Vec<QuotaWindow>) -> AccountV
         active,
         plan: None,
         ok,
+        stale: false,
         detail: None,
         windows,
     }

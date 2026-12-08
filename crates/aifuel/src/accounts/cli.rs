@@ -1,7 +1,7 @@
 //! `aifuel account` commands.
 
-use super::quota::{AccountView, collect_views};
-use super::spec::{PROVIDERS, Provider};
+use super::quota::{collect_views, AccountView};
+use super::spec::{Provider, PROVIDERS};
 use super::store::{Active, AddOutcome, Store};
 use super::{auto, ops, run, switch};
 use aifuel_core::QuotaWindow;
@@ -72,47 +72,29 @@ pub fn run(args: &[String]) -> Result<u8, String> {
 }
 
 pub(super) const HELP: &str = "\
-Usage: aifuel account list [--json]
-       aifuel account current [claude|codex|copilot]
-       aifuel account add [claude|codex|copilot] [--id ID] [--login]
-       aifuel account import [claude|codex|copilot] FILE [--id ID]
-       aifuel account switch [claude|codex|copilot] ID|--best [--offline-confirmed]
-       aifuel account rename [claude|codex|copilot] OLD NEW
-       aifuel account remove [claude|codex|copilot] ID
-       aifuel account run ID|--auto [--provider claude|codex|copilot] -- COMMAND [ARGS...]
-       aifuel account auto [--threshold N] [--interval 60s] [--once]
-       aifuel account repair-claude (--default | --profile ID | --run ID) --use old|new --offline-confirmed
+Usage: aifuel account COMMAND [PROVIDER] [ARGS]   (PROVIDER: claude|codex|copilot, optional when the ID is unique)
 
-Manage several Claude Code, Codex CLI and GitHub Copilot logins.
-list shows every account with its quota and marks the active one;
-current shows only which account is active, offline; like list, it saves a
-default login that is not saved yet (AIFUEL_ACCOUNT_AUTOSAVE=0 turns that off).
-The provider is optional wherever the ID is unique across providers, and
-accepts aliases (anthropic, claude-code, openai) in any letter case.
-add snapshots the current default login; --login signs a new one in instead.
-The ID is derived from the email (will.nguyen@x.com -> will-nguyen);
-change it any time with rename.
-switch makes an account the default login. For Claude, stop Claude and all
-other processes that can modify its login, then pass --offline-confirmed.
-Keep them stopped until the switch finishes. Unmanaged Codex and Copilot
-sessions need a restart.
-run keeps the default login untouched. Automatic account rotation is disabled
-for Claude to avoid overwriting credentials while the session is running.
-On Linux, `aifuel account codex-daemon` supports managed Codex sessions.
-Set AIFUEL_CODEX_BIN to the native Codex 0.174 executable, run codex-daemon
-login for each account, start codex-daemon serve, then launch sessions with
-codex-daemon run. Saved conversations reconnect after a switch; an empty
-unsaved conversation may need to be reopened. Background terminals and MCP
-server state do not survive.
+  list [--json]            accounts, quota, active one marked with a dot
+  current                  which account is active (offline)
+  add [--id ID] [--login]  save the current login; --login signs a new one in
+  import FILE [--id ID]    add an account from a credential file
+  switch ID|--best         make an account the default login
+  rename OLD NEW           change an account ID
+  remove ID                forget an account
+  run ID|--auto -- CMD     run CMD on an account without switching
+  auto [--threshold N] [--interval 60s] [--once]   rotate accounts (not Claude)
+  codex-daemon             managed Codex sessions on Linux (login ID | serve | status | stop | run)
+  repair-claude            recover an interrupted Claude switch (see its --help)
+
+switch: Claude must not be running (aifuel checks; --offline-confirmed skips the check).
+Codex: a running app-server daemon is restarted after the switch; other sessions need a restart.
+Codex login uses a device code, so it works over SSH.
+Aliases: ls, rm, use, mv.
 
 Examples:
-  aifuel account list                  show accounts and quota
-  aifuel account current               which account is active
-  aifuel account add claude            register the current Claude login
-  aifuel account rename quoc work      rename account quoc to work
-  aifuel account switch work --offline-confirmed  make a stopped Claude login default
-  aifuel account run work -- claude    run Claude on it without switching
-Aliases: ls = list, rm = remove, use = switch, mv = rename.";
+  aifuel account list
+  aifuel account switch work
+  aifuel account run work -- claude";
 
 fn print_help() {
     println!("{HELP}");
@@ -312,37 +294,49 @@ fn current(args: &[String]) -> Result<u8, String> {
     Ok(0)
 }
 
+/// One line per account: marker, id, plan, used % per window, soonest reset.
+/// Errors and cache notes follow on an indented line.
 fn print_view(view: &AccountView) {
     let marker = if view.active { "\u{25cf}" } else { " " };
-    let active = if view.active { "  active" } else { "" };
     let plan = view
         .plan
         .as_deref()
-        .map(|plan| format!(" [{plan}]"))
-        .unwrap_or_default();
-    println!("  {marker} {}  {}{plan}{active}", view.id, view.label);
+        .map_or(String::new(), |plan| format!(" [{plan}]"));
+    let who = if view.label == view.id {
+        view.id.clone()
+    } else {
+        format!("{} {}", view.id, view.label)
+    };
     if !view.ok {
-        println!(
-            "      {}",
-            view.detail.as_deref().unwrap_or("usage unavailable")
-        );
+        let detail = view.detail.as_deref().unwrap_or("usage unavailable");
+        println!("{marker} {who}{plan} ERR {detail}");
         return;
     }
-    for window in &view.windows {
-        println!("      {}", window_line(window));
+    let windows: Vec<String> = view.windows.iter().map(window_cell).collect();
+    let reset = view
+        .windows
+        .iter()
+        .filter_map(|window| window.resets_at)
+        .min_by(f64::total_cmp)
+        .map(|at| {
+            format!(
+                "  reset {}",
+                countdown(at - chrono::Utc::now().timestamp() as f64)
+            )
+        })
+        .unwrap_or_default();
+    println!("{marker} {who}{plan} {}{reset}", windows.join(" "));
+    if let Some(detail) = &view.detail {
+        println!("    ! {detail}");
     }
 }
 
-fn window_line(window: &QuotaWindow) -> String {
+fn window_cell(window: &QuotaWindow) -> String {
     let used = window
         .used_percent
         .or_else(|| window.remaining_percent.map(|remaining| 100.0 - remaining));
-    let used = used.map_or("n/a".to_owned(), |used| format!("{used:.0}% used"));
-    let reset = window.resets_at.map_or(String::new(), |at| {
-        let seconds = at - chrono::Utc::now().timestamp() as f64;
-        format!(", resets in {}", countdown(seconds))
-    });
-    format!("{}: {used}{reset}", window.label)
+    let used = used.map_or("n/a".to_owned(), |used| format!("{used:.0}%"));
+    format!("{}={used}", window.label)
 }
 
 fn countdown(seconds: f64) -> String {
@@ -430,15 +424,7 @@ fn report_added(label: &str, id: &str, provider: Provider, outcome: &AddOutcome)
     println!("{verb} {name} account {label}");
     println!("  id:           {id}");
     println!("  rename it:    aifuel account rename {name} {id} NEW_ID");
-    let confirmation = if provider == Provider::Claude {
-        println!(
-            "  stop Claude and every other credential writer before switching; keep them stopped until it finishes"
-        );
-        " --offline-confirmed"
-    } else {
-        ""
-    };
-    println!("  make default: aifuel account switch {name} {id}{confirmation}");
+    println!("  make default: aifuel account switch {name} {id}");
 }
 
 /// Split `[PROVIDER] WORD...` where the provider may be left off.
@@ -523,10 +509,58 @@ fn switch_command(args: &[String]) -> Result<u8, String> {
         println!("Managed Codex switch is pending; check `aifuel account codex-daemon status`.");
     } else if report.managed_followed {
         println!("Managed Codex server is ready for {id}; connected sessions can reconnect.");
+    } else if provider == Provider::Codex && restart_codex_daemon() {
+        println!("Restarted the Codex app-server daemon; it now uses {id}.");
     } else {
         print_resume_hint(provider);
     }
     Ok(0)
+}
+
+/// Restart a running Codex app-server daemon so it reads the new login.
+/// Does nothing, and returns false, when no daemon is running or Codex is
+/// missing, so a switch never starts a daemon the user did not have.
+fn restart_codex_daemon() -> bool {
+    let bin = std::env::var_os("AIFUEL_CODEX_BIN").unwrap_or_else(|| "codex".into());
+    let running = daemon_call(&bin, "version").is_some_and(|out| out.contains("\"running\""));
+    if !running {
+        return false;
+    }
+    if daemon_call(&bin, "restart").is_some() {
+        return true;
+    }
+    eprintln!("aifuel: could not restart the Codex daemon; run `codex app-server daemon restart`");
+    false
+}
+
+/// Run `codex app-server daemon VERB`, giving up after 20 seconds. Returns
+/// stdout on success.
+fn daemon_call(bin: &std::ffi::OsStr, verb: &str) -> Option<String> {
+    use std::io::Read;
+    use std::process::{Command, Stdio};
+    use std::time::{Duration, Instant};
+    let mut child = Command::new(bin)
+        .args(["app-server", "daemon", verb])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .ok()?;
+    let deadline = Instant::now() + Duration::from_secs(20);
+    let status = loop {
+        match child.try_wait().ok()? {
+            Some(status) => break status,
+            None if Instant::now() >= deadline => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return None;
+            }
+            None => std::thread::sleep(Duration::from_millis(50)),
+        }
+    };
+    let mut out = String::new();
+    child.stdout.take()?.read_to_string(&mut out).ok()?;
+    status.success().then_some(out)
 }
 
 pub(super) fn print_resume_hint(provider: Provider) {

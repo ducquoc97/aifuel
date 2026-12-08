@@ -329,7 +329,7 @@ impl Default for DiscoveryReport {
 }
 
 /// A quota period reported by a provider.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct QuotaWindow {
     pub label: String,
     pub period: String,

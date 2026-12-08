@@ -80,7 +80,18 @@ pub(crate) async fn collect_snapshot(
     // Claude Code renews OAuth tokens only from interactive sessions, and the
     // rotating refresh grant cannot be replayed safely here, so an expired
     // token is reported as a re-authentication instruction.
+    // Claude Code's own cached usage is the freshest honest number, so show it
+    // with its age instead of an error.
     if credentials_expired(&credentials) {
+        if let Some((age, mut usage)) = fallback
+            && usage.status == ProviderStatus::Ok
+        {
+            usage.detail = Some(format!(
+                "Cached {} ago · session expired, run `claude` to refresh",
+                usage_cache::short(age)
+            ));
+            return usage;
+        }
         return ProviderUsage::error(
             ProviderKey::Claude,
             "Claude session expired - run `claude` interactively to re-authenticate",
