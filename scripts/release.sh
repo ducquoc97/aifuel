@@ -73,7 +73,7 @@ prepare)
         fi
     fi
     (cd "$DIR" && cargo update --workspace --offline -q && cargo metadata --locked --offline --format-version 1 >/dev/null)
-    git -C "$DIR" add Cargo.toml Cargo.lock
+    git -C "$DIR" add Cargo.toml Cargo.lock crates
     git -C "$DIR" commit -q -m "chore(release): $VERSION"
     git -C "$DIR" push -q -u origin "$BRANCH"
     BODY=$(printf 'Bump the workspace from %s to %s (Cargo.toml and Cargo.lock only).\n\nAfter merge run `scripts/release.sh tag %s --push`.\n' "$OLD" "$VERSION" "$VERSION")
